@@ -10,8 +10,8 @@ build = "build.rs"
 tauri-build = { version = "=2.8.0", features = [] }
 
 [dependencies]
-shieldplus-contracts = { path = "../../../crates/shieldplus-contracts" }
-shieldplus-scanner = { path = "../../../crates/shieldplus-scanner" }
+shieldplus-contracts = { path = "../../../crates/shieldplus-contracts", version = "0.1.0-alpha.1" }
+shieldplus-scanner = { path = "../../../crates/shieldplus-scanner", version = "0.1.0-alpha.1" }
 tauri = { version = "=2.13.0", features = [] }
 
 [lints]

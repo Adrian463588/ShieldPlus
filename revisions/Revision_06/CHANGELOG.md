@@ -8,3 +8,4 @@
 - Added the commit, push, pull request, check, and merge policy to root `AGENTS.md` per repository-owner instruction.
 - Prepared Revision_06 repository and source-release evidence.
 - Corrected the one-character `actions/setup-node` SHA typo found by the first GitHub Actions run.
+- Refined `cargo-deny` based on its first CI report: added the explicit Cranelift `Apache-2.0 WITH LLVM-exception` expression and versioned local path dependencies without weakening ban rules.
