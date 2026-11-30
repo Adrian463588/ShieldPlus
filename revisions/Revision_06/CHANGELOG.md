@@ -9,3 +9,6 @@
 - Prepared Revision_06 repository and source-release evidence.
 - Corrected the one-character `actions/setup-node` SHA typo found by the first GitHub Actions run.
 - Refined `cargo-deny` based on its first CI report: added the explicit Cranelift `Apache-2.0 WITH LLVM-exception` expression and versioned local path dependencies without weakening ban rules.
+- Merged PR #1 as `1de5bb59143aaadc5a6d90c1e00477dc4736a922` after both Windows CI jobs and GitGuardian passed.
+- Protected `main` with required pull requests, strict `rust`/`desktop` checks, conversation resolution, linear history, and disabled force-push/deletion.
+- Published the source-only prerelease `v0.1.0-alpha.1`; verified its README-linked ZIP returned HTTP 200 and recorded final acceptance evidence.
