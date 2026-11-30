@@ -1,15 +1,13 @@
 # Handoff
 
-This revision is a GitHub repository and source-release bootstrap, not antivirus implementation. The workspace still has no Git metadata until its prepared PR is merged and synchronized back.
+This revision completes the GitHub repository and source-release bootstrap, not antivirus implementation. The requested workspace now tracks `origin/main` and was clean after synchronization.
 
 ## Release checklist
 
-1. Stage and inspect only intended files; confirm `.gitignore` excludes local browser profiles, nested duplicate archives, and native sandbox profile data.
-2. Scan staged content for credentials and personal paths without printing any matches to shared logs.
-3. The import/version/docs PR is #1. Its first desktop CI job exposed an invalid `actions/setup-node` SHA, now corrected to the official v7.1.0 commit. The first Rust deny check then identified a missing explicit Cranelift license expression and unversioned local path dependencies; both are corrected. Push the correction and wait for both Windows CI jobs and audits.
-4. Fix verified PR failures; do not bypass CI. Merge only after required checks pass.
-5. Synchronize the merged source and Git metadata back to the requested workspace.
-6. Create `v0.1.0-alpha.1` as a GitHub prerelease with no binary asset; verify GitHub's generated ZIP and release page.
-7. Confirm the README's top download link resolves and update evidence/statuses with actual commit, PR, workflow, tag, and release IDs.
+1. PR [#1](https://github.com/Adrian463588/ShieldPlus/pull/1) merged after both Windows workflow jobs and GitGuardian passed. Squash merge: `1de5bb59143aaadc5a6d90c1e00477dc4736a922`.
+2. `main` protection requires a PR and strict `rust`/`desktop` checks; direct force pushes and branch deletion are disabled.
+3. Release [v0.1.0-alpha.1](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.1) is published as a source-only prerelease. The README's first content links to the generated source ZIP and release notes; ZIP HEAD request returned HTTP 200.
+4. The requested workspace has the merged commit and Git metadata and was clean after synchronization.
+5. Keep Sprint 1/2 antivirus acceptance blocked. The release has no executable, installer, accepted production scan engine, service, continuous monitoring, USB auto-scan, or scheduler.
 
 Keep Sprint 1/2 acceptance blocked. The next engineering work remains the P0 service, persistence, production scanning and remediation foundations recorded in Revision_05.

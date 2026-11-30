@@ -12,11 +12,12 @@
 - Secret scanning and push protection: enabled
 - Private vulnerability reporting: enabled
 - Dependabot vulnerability alerts: enabled; automatic security updates: enabled
+- `main` protection: pull request required; strict `rust` and `desktop` checks required; administrator enforcement, conversation resolution, and linear history enabled; force pushes and deletion disabled. Approval count is zero.
 
 ## Release channel
 
-The requested release is `v0.1.0-alpha.1`, marked as a prerelease. It contains no uploaded executable or installer. GitHub's generated source archive is the only download link in the README. Windows service, production detection, background protection, and malware-detection acceptance are not claimed.
+Release `v0.1.0-alpha.1` is published as a prerelease at https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.1. The generated ZIP at https://github.com/Adrian463588/ShieldPlus/archive/refs/tags/v0.1.0-alpha.1.zip was checked with HTTP `HEAD` and returned `200` with content type `application/zip`. It has no uploaded executable or installer. Windows service, production detection, background protection, and malware-detection acceptance are not claimed.
 
 ## Initial remote baseline
 
-The GitHub-created `main` baseline commit is `8e2d1ba06c76423ff19088aa5342a3b88d86fec6`. The source workspace did not previously have Git metadata. The initial project import is prepared as a focused branch and pull request so CI runs before integration.
+The GitHub-created `main` baseline commit was `8e2d1ba06c76423ff19088aa5342a3b88d86fec6`. Import PR #1 was squash-merged as `1de5bb59143aaadc5a6d90c1e00477dc4736a922`. The original workspace at `D:\SEMESTER13\KodeProject\ShieldPlus` now has Git metadata, tracks `origin/main`, and was clean after synchronization.
