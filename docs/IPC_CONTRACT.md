@@ -5,5 +5,14 @@ Operations: GetHealth, StartScan(mode, scope), GetScan(job_id), PauseScan, Resum
 Read access scoped by caller identity; admin authorization for global policy, restore/delete, firewall and install. Service validates paths/identity even if UI has picker. Destructive preview expires and binds user, scope, identity and revision. Events carry sequence and timestamp; reconnect with snapshot + gap detection. Error codes: Unauthorized, InvalidInput, Unsupported, Conflict, Busy, EngineUnavailable, PartialCoverage, Timeout, Internal. Health states: Healthy, Degraded, Disabled, Unknown, Unsupported; per capability coverage. Scan states queued/running/paused/cancelling/completed/partial/failed/cancelled. Verdict Clean/Detected/Suspicious/Unknown/Error; no implicit Clean. Contract changes additive or negotiated; tests for old client/new service and vice versa.
 
 
+## Current Tauri Quick Scan slice (Revision 08)
+
+The desktop shell currently exposes typed in-process Tauri commands; this is not the authenticated Windows named-pipe contract above.
+
+- `get_last_scan() -> ScanReport | null` reads the newest persisted terminal Quick Scan report from the local SQLite store.
+- `start_quick_scan(onProgress) -> ScanReport` returns success only after its terminal report and findings are committed. A failed persistence operation returns `Internal`; progress events report measured scanner counters.
+- `ScanFinding.engine` is `clamAv` or `yaraX`. Severity/confidence remain absent unless a scanner supplies verified values.
+- The app-data database is currently written by the unprivileged desktop process. Service ownership, pipe authentication, authorization, and reconnection remain required and block Sprint 1–3 acceptance.
+
 ## Revision 02 alignment
 Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.

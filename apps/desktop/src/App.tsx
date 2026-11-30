@@ -169,8 +169,8 @@ export function App() {
           ) : active === 'scan-results' ? (
             scanReport || lastScan ? <ScanReportView report={scanReport ?? lastScan!} isCurrent={scanReport !== null} /> : (
               <section className="empty-panel" aria-labelledby="results-empty-title">
-                <h2 id="results-empty-title">No scan result in this app session</h2>
-                <p>Scan results are held in memory in this build. Start a Quick Scan after the native backend confirms that ClamAV is usable.</p>
+                <h2 id="results-empty-title">No saved scan result yet</h2>
+                <p>Completed Quick Scan reports are stored in this app's local data folder. Start a scan after the native backend confirms that ClamAV is usable.</p>
                 <a className="button-primary" href="#/quick-scan">Open Quick Scan</a>
               </section>
             )
@@ -182,7 +182,7 @@ export function App() {
 
           <footer className="page-footer">
             <span>ShieldPlus Sprint 1 · local scan foundation</span>
-            <span>Scan output is session-only; background service, YARA rules, and complete protection are unavailable.</span>
+            <span>Quick Scan reports are stored locally. Background service, verified YARA-X rules, and complete protection are unavailable.</span>
           </footer>
         </div>
       </main>
@@ -371,8 +371,8 @@ function QuickScanPage({
 
       {report ? <ScanReportView report={report} isCurrent={isCurrentReport} /> : !pending ? (
         <section className="empty-panel" aria-labelledby="scan-empty-title">
-          <h2 id="scan-empty-title">No scan result in this app session</h2>
-          <p>Start a Quick Scan when the native backend reports a usable ClamAV engine. Results in this build are held in memory and are not saved to scan history.</p>
+          <h2 id="scan-empty-title">No saved scan result yet</h2>
+          <p>Start a Quick Scan when the native backend reports a usable ClamAV engine. Completed reports are stored on this device in the app's local data folder.</p>
         </section>
       ) : null}
     </div>
@@ -389,7 +389,7 @@ function ScanReportView({ report, isCurrent }: { report: ScanReport; isCurrent: 
   return (
     <section className="detail-panel scan-result" aria-labelledby="scan-report-title">
       <span className={`state-chip ${stateClass}`}>{title} · {scanStatusLabel(report.status)}</span>
-      <h2 id="scan-report-title">{isCurrent ? 'This scan' : 'Latest in-memory result'}</h2>
+      <h2 id="scan-report-title">{isCurrent ? 'This scan' : 'Latest saved scan result'}</h2>
       <p className="scan-counts">{report.scannedFiles} scanned · {report.skippedFiles} skipped · {report.detectedFiles} detected · {report.errorFiles} errors</p>
       <dl className="engine-results">
         <div><dt>ClamAV</dt><dd>{engineStateLabel(report.clamav)}{report.engineVersion ? ` · ${report.engineVersion}` : ''}</dd></div>
@@ -398,7 +398,7 @@ function ScanReportView({ report, isCurrent }: { report: ScanReport; isCurrent: 
       </dl>
       <div className="scan-targets"><strong>Targets</strong><ul>{report.targets.map((target) => <li key={target}><code>{target}</code></li>)}</ul></div>
       {report.findings.length ? (
-        <div className="scan-findings"><h3>Findings</h3><ul>{report.findings.map((finding, index) => <li key={`${finding.path}-${finding.signature}-${index}`}><strong>{finding.signature}</strong><code>{finding.path}</code></li>)}</ul></div>
+        <div className="scan-findings"><h3>Findings</h3><ul>{report.findings.map((finding, index) => <li key={`${finding.path}-${finding.signature}-${index}`}><strong>{finding.signature}</strong><span>{finding.engine === 'clamAv' ? 'ClamAV' : 'YARA-X'}</span><code>{finding.path}</code></li>)}</ul></div>
       ) : <p>No findings were returned. The {report.verdict} verdict reflects the configured engine results and scan coverage.</p>}
       {report.issues.length ? (
         <div className="scan-issues" aria-labelledby="scan-issues-title">

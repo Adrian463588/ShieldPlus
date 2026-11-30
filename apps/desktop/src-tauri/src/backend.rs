@@ -5,29 +5,30 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use shieldplus_contracts::{
     CapabilityState, CapabilityStatus,
     scan::{
         ApiError, ApiErrorCode, EngineOutcome, EngineStatus, EngineStatusState, RuntimeStatus,
-        ScanFinding, ScanIssue, ScanIssueKind, ScanJobStatus, ScanProgress, ScanReport,
+        ScanEngine, ScanFinding, ScanIssue, ScanIssueKind, ScanJobStatus, ScanProgress, ScanReport,
         ScanVerdict, aggregate_verdict,
     },
 };
 use shieldplus_scanner::clamav::{ClamAvScanSummary, ClamAvScanner, ScanTermination};
 use tauri::{State, ipc::Channel};
+use uuid::Uuid;
 
-static NEXT_SCAN_ID: AtomicU64 = AtomicU64::new(1);
+use crate::scan_history::ScanHistoryStore;
 
 pub struct AppState {
     scanner: Option<ClamAvScanner>,
     scanner_configuration_error: bool,
     active: Arc<Mutex<Option<ActiveScan>>>,
-    latest: Arc<Mutex<Option<ScanReport>>>,
+    history: Option<Arc<ScanHistoryStore>>,
 }
 
 struct ActiveScan {
@@ -42,22 +43,34 @@ struct QuickScanPlan {
 }
 
 impl AppState {
-    #[must_use]
-    pub fn new() -> Self {
+    pub fn new(database_path: Option<&std::path::Path>) -> Self {
+        let history = database_path
+            .as_ref()
+            .and_then(|path| ScanHistoryStore::open(path).ok())
+            .map(Arc::new);
         match ClamAvScanner::from_environment() {
             Ok(scanner) => Self {
                 scanner,
                 scanner_configuration_error: false,
                 active: Arc::default(),
-                latest: Arc::default(),
+                history,
             },
             Err(_) => Self {
                 scanner: None,
                 scanner_configuration_error: true,
                 active: Arc::default(),
-                latest: Arc::default(),
+                history,
             },
         }
+    }
+
+    fn history(&self) -> Result<Arc<ScanHistoryStore>, ApiError> {
+        self.history.clone().ok_or_else(|| {
+            api_error(
+                ApiErrorCode::Internal,
+                "Local scan history is unavailable. Check app-data folder access and retry.",
+            )
+        })
     }
 }
 
@@ -77,12 +90,15 @@ pub async fn get_runtime_status(state: State<'_, AppState>) -> Result<RuntimeSta
 
 #[tauri::command]
 #[allow(clippy::needless_pass_by_value)] // Tauri extracts managed state from an owned State wrapper.
-pub fn get_last_scan(state: State<'_, AppState>) -> Result<Option<ScanReport>, ApiError> {
-    state
-        .latest
-        .lock()
-        .map(|report| report.clone())
-        .map_err(|_| api_error(ApiErrorCode::Internal, "Local scan state is unavailable."))
+pub async fn get_last_scan(state: State<'_, AppState>) -> Result<Option<ScanReport>, ApiError> {
+    let history = state.history()?;
+    match tauri::async_runtime::spawn_blocking(move || history.latest()).await {
+        Ok(Ok(report)) => Ok(report),
+        Ok(Err(_)) | Err(_) => Err(api_error(
+            ApiErrorCode::Internal,
+            "Saved scan history could not be read.",
+        )),
+    }
 }
 
 #[tauri::command(rename_all = "camelCase")]
@@ -97,9 +113,13 @@ pub async fn start_quick_scan(
         )
     })?;
     let active = Arc::clone(&state.active);
-    let latest = Arc::clone(&state.latest);
-    let job_id = format!("quick-{}", NEXT_SCAN_ID.fetch_add(1, Ordering::Relaxed));
+    let history = state.history()?;
+    let job_id = format!("quick-{}", Uuid::new_v4());
     let cancellation = Arc::new(AtomicBool::new(false));
+    let started_at_unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| api_error(ApiErrorCode::Internal, "The system clock is unavailable."))?
+        .as_secs();
 
     {
         let mut running = active
@@ -142,8 +162,17 @@ pub async fn start_quick_scan(
     };
 
     let report = build_scan_report(job_id.clone(), &report_targets, summary, setup_issues);
-    if let Ok(mut previous) = latest.lock() {
-        *previous = Some(report.clone());
+    let persist_result = tauri::async_runtime::spawn_blocking({
+        let report = report.clone();
+        move || history.save(&report, started_at_unix_seconds)
+    })
+    .await;
+    if !matches!(persist_result, Ok(Ok(()))) {
+        clear_active(&active, &job_id);
+        return Err(api_error(
+            ApiErrorCode::Internal,
+            "Scan finished, but its result could not be saved locally.",
+        ));
     }
     clear_active(&active, &job_id);
     let _ = on_progress.send(ScanProgress {
@@ -423,6 +452,7 @@ fn build_scan_report(
             .findings
             .into_iter()
             .map(|finding| ScanFinding {
+                engine: ScanEngine::ClamAv,
                 path: finding.path,
                 signature: finding.signature,
             })
@@ -455,9 +485,16 @@ mod tests {
     use shieldplus_scanner::clamav::ClamAvFinding;
 
     use super::{
-        ClamAvScanSummary, EngineOutcome, QuickScanPlan, ScanTermination, add_quick_target,
-        build_scan_report,
+        AppState, ClamAvScanSummary, EngineOutcome, QuickScanPlan, ScanTermination,
+        add_quick_target, build_scan_report,
     };
+
+    #[test]
+    fn missing_history_storage_is_reported_without_panicking() {
+        let state = AppState::new(None);
+
+        assert!(state.history().is_err());
+    }
 
     #[test]
     fn missing_quick_scan_root_is_reported_instead_of_silently_omitted() {

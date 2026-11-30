@@ -12,6 +12,12 @@ SQLite local, service sole writer, WAL only after compatibility evaluation, fore
 - update_job(id, provider, version, state, error_code, reboot_required)
 Indexes on job/date, event/date/severity, quarantine/state, rule/platform ID. Retention proposed 30 days detailed scan/activity logs, user configurable; preserve quarantine until explicit removal. Never store full file contents in DB; vault separate. Encrypt sensitive secrets with OS facilities; protect DB with ACL. Journal quarantine transitions pending -> isolated -> restored/deleted or failed; verify file hash before state commit. Recovery reconciles journal and vault. Export redacted by default. No database access from frontend.
 
+## Revision 08 interim implementation
+
+Schema `user_version=1` transactionally creates `scan_job`, `scan_result`, and `detection`. It stores a versioned JSON snapshot of each terminal-report contract (8 MiB maximum) alongside actual scan counters, finding metadata, and issues. Findings and issues are persisted; the current ClamAV adapter does not emit per-file clean rows, file identity, or SHA-256, so those values are not fabricated. Foreign keys are enabled and writes for one terminal report use a single transaction.
+
+This slice is opened by the unprivileged Tauri backend under the application data directory. It is a single-process development writer and does **not** satisfy the intended Windows-Service-only writer, service ACL, retention, backup/recovery, or cross-process coordination requirements. It is not accepted as the final data architecture.
+
 
 ## Revision 02 alignment
 Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.

@@ -30,7 +30,7 @@ export type ScanProgress = {
   errorFiles: number;
 };
 
-export type ScanFinding = { path: string; signature: string };
+export type ScanFinding = { engine: 'clamAv' | 'yaraX'; path: string; signature: string };
 export type ScanIssue = { kind: 'skipped' | 'error'; path: string | null; reason: string };
 
 export type ScanReport = {
