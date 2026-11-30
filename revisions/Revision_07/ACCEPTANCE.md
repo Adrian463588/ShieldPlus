@@ -10,7 +10,8 @@ Status: **Sprint 3 entry BLOCKED; no sprint accepted.**
 | Sprint 3 features E05-F01..F04 | BLOCKED | No network feature was implemented or accepted; see traceability. |
 | Sprint 4–7 | BLOCKED | Dependency chain is not satisfied. |
 | Local code checks | VERIFIED (limited) | Rust/front-end checks, benign ClamAV test, and no-bundle Tauri compile passed at `3821d12`; see [test results](TEST_RESULTS.md). |
-| Security/dependency audit | NOT RUN / BLOCKED | `cargo-audit` and `cargo-deny` unavailable; no independent security review. |
+| Automated dependency checks | VERIFIED | GitHub Actions passed `cargo audit`, `cargo deny check`, and `npm audit` on PR #3; local Rust audit tools remain unavailable. |
+| Independent security review | NOT RUN | No independent product/security review was performed. |
 | Performance | NOT RUN | No process-tree measurements. |
 | Release | BLOCKED | No installer, signed artifacts, accepted protection features, or independent assurance. |
 

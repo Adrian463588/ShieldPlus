@@ -20,5 +20,6 @@ Environment: Microsoft Windows 11 Pro x64, version `10.0.26300`, build `26300`. 
 | `cargo-llvm-cov` | Not found |
 | `tauri-driver` | Not found |
 | Edge WebDriver (`msedgedriver`) | Not found |
+| GitHub Actions audit tools | `cargo-audit 0.23.0` and `cargo-deny 0.22.2` were installed by CI and passed on both PR #3 runs; `npm audit --audit-level=high` also passed |
 
-The `cargo-audit`/`cargo-deny` checks are not security passes; they remain **NOT RUN / BLOCKED** by unavailable tools. Native desktop automation was not run. No tools were installed globally during this review. See ignored local evidence logs under `evidence/raw-logs/`; sensitive host paths are not copied into tracked evidence.
+Local `cargo-audit`/`cargo-deny` invocations remain **BLOCKED** by unavailable tools, but automated dependency checks passed in CI. This does not replace an independent application security review. Native desktop automation was not run. No tools were installed globally during this review. See ignored local evidence logs under `evidence/raw-logs/`; sensitive host paths are not copied into tracked evidence.

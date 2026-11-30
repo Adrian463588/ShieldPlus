@@ -14,7 +14,8 @@ Environment: Windows 11 Pro x64 `10.0.26300`, build `26300`. Source baseline: `3
 | `rtk proxy npm --prefix apps/desktop run build` | VERIFIED, exit 0 | Vite production frontend bundle built. |
 | `rtk proxy npm --prefix apps/desktop run tauri:build` | VERIFIED, exit 0 | Tauri release binary compiled with `--no-bundle`; no installer was created. |
 | Sprint pack / Markdown validation | VERIFIED, exit 0 | All 12 imported planning files have SHA-256 hashes identical to the supplied pack; relative local links in 32 reviewed Markdown files resolve. |
-| `rtk proxy cargo audit --locked` | BLOCKED, exit 101 | Cargo reported `audit` subcommand unavailable; no vulnerability result. |
-| `rtk proxy cargo deny check` | BLOCKED, exit 101 | Cargo reported `deny` subcommand unavailable; no license/advisory result. |
+| Local `rtk proxy cargo audit --locked` | BLOCKED, exit 101 | Local Cargo reported `audit` subcommand unavailable. GitHub Actions ran the pinned tool successfully; see CI evidence below. |
+| Local `rtk proxy cargo deny check` | BLOCKED, exit 101 | Local Cargo reported `deny` subcommand unavailable. GitHub Actions ran the pinned tool successfully; see CI evidence below. |
+| GitHub Actions Foundation CI on PR #3 | VERIFIED, both runs passed | Runs [46527225802](https://github.com/Adrian463588/ShieldPlus/actions/runs/46527225802) and [46527274685](https://github.com/Adrian463588/ShieldPlus/actions/runs/46527274685) passed `rust`, `desktop`, and GitGuardian. CI executed fmt, Clippy, workspace tests, `cargo audit`, `cargo deny check`, npm audit, typecheck, frontend tests/build, and Tauri `--no-bundle` build. This does not verify Windows service, driver, firewall, USB, scheduler, installer, or full security behavior. |
 
 Not run: native UI automation (`tauri-driver`/Edge WebDriver unavailable), service install/recovery, firewall/WFP enforcement, network/DNS/browser flows, USB arrival/removal, schedule recovery, FreshClam update, quarantine, EICAR, performance benchmark, installer/uninstaller, or independent review. These results validate a development slice only; they do not pass Sprint 1–3 acceptance.

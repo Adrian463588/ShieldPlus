@@ -20,7 +20,8 @@ No Sprint 3 network feature was implemented. No firewall, DNS, browser, or syste
 - Workspace tests: 15 passed and the optional ClamAV runtime test was skipped by default; deterministic YARA-X rule test passed.
 - Explicit benign ClamAV runtime test: 1 passed using ClamAV 1.5.3 and the locally configured database. This establishes only the test adapter's benign-file path, not current signatures, detection efficacy, production integration, or full coverage.
 - Frontend Vitest: 6 passed. Tauri invocations are mocked in these tests; this is not native end-to-end proof.
+- Both required GitHub Actions Foundation CI runs and GitGuardian passed for PR #3. CI ran dependency audits; this is automated dependency evidence, not an independent product security review.
 
 ## Not established
 
-No Sprint 1–2 acceptance, Sprint 3 feature acceptance, native desktop automation, WFP/Windows Firewall rule enforcement, database/update/quarantine/service functionality, security audit, installer, benchmark, independent assurance, or production release is established by this revision. See [acceptance](ACCEPTANCE.md), [test results](TEST_RESULTS.md), and [handoff](HANDOFF.md).
+No Sprint 1–2 acceptance, Sprint 3 feature acceptance, native desktop automation, WFP/Windows Firewall rule enforcement, database/update/quarantine/service functionality, independent security review, installer, benchmark, assurance, or production release is established by this revision. See [acceptance](ACCEPTANCE.md), [test results](TEST_RESULTS.md), and [handoff](HANDOFF.md).
