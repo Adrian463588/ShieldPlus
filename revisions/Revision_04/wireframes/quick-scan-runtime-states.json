@@ -1,0 +1,93 @@
+[
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 0,
+      "y": 9000,
+      "width": 1280,
+      "height": 800,
+      "name": "30 · Quick scan · Sprint 1 runtime states",
+      "props": { "fill": "#F7F5EF", "layout": "horizontal", "gap": 0, "padding": 0 },
+      "children": [
+        {
+          "type": "frame",
+          "name": "Sidebar",
+          "width": 208,
+          "height": 800,
+          "props": { "fill": "#FFFFFF", "layout": "vertical", "gap": 16, "padding": 24 },
+          "children": [
+            { "type": "text", "name": "Brand", "text": "ShieldPlus", "width": 160, "props": { "fontFamily": "Segoe UI", "fontSize": 20, "fontWeight": 650, "fill": "#202B35" } },
+            { "type": "text", "name": "Primary navigation", "text": "Overview\nProtection\nScan and quarantine\nNetwork\nPrivacy\nMaintenance\nActivity\nSettings", "width": 160, "props": { "fontFamily": "Segoe UI", "fontSize": 14, "fontWeight": 400, "lineHeight": "150%", "fill": "#52606C" } },
+            { "type": "text", "name": "Service state", "text": "Background service · Not connected", "width": 160, "props": { "fontFamily": "Segoe UI", "fontSize": 12, "fontWeight": 500, "fill": "#87530C" } }
+          ]
+        },
+        {
+          "type": "frame",
+          "name": "Quick scan content",
+          "width": 1072,
+          "height": 800,
+          "props": { "fill": "#F7F5EF", "layout": "vertical", "gap": 16, "padding": 32 },
+          "children": [
+            { "type": "text", "name": "Heading", "text": "Quick scan", "props": { "fontFamily": "Segoe UI", "fontSize": 28, "fontWeight": 650, "fill": "#202B35" } },
+            { "type": "text", "name": "Scope", "text": "Downloads · Desktop · temporary folders · startup locations", "width": 1008, "props": { "fontFamily": "Segoe UI", "fontSize": 14, "fontWeight": 400, "fill": "#52606C" } },
+            {
+              "type": "frame",
+              "name": "Ready state",
+              "width": 1008,
+              "height": 224,
+              "props": { "fill": "#FFFFFF", "stroke": "#D9DDE1", "strokeWeight": 1, "cornerRadius": 16, "layout": "vertical", "gap": 12, "padding": 24 },
+              "children": [
+                { "type": "text", "name": "Engine state", "text": "Engine and signature status · from Rust backend", "width": 960, "props": { "fontFamily": "Segoe UI", "fontSize": 20, "fontWeight": 600, "fill": "#202B35" } },
+                { "type": "text", "name": "Coverage note", "text": "Freshness and YARA-X rule availability affect the verdict. Missing coverage is shown as Unknown.", "width": 960, "props": { "fontFamily": "Segoe UI", "fontSize": 14, "fontWeight": 400, "fill": "#52606C" } },
+                {
+                  "type": "frame",
+                  "name": "Primary action",
+                  "width": 220,
+                  "height": 48,
+                  "props": { "fill": "#2359B0", "cornerRadius": 8, "layout": "horizontal", "mainAlign": "center", "crossAlign": "center" },
+                  "children": [
+                    { "type": "text", "name": "Action label", "text": "Start Quick Scan", "props": { "fontFamily": "Segoe UI", "fontSize": 15, "fontWeight": 600, "fill": "#FFFFFF" } }
+                  ]
+                }
+              ]
+            },
+            { "type": "text", "name": "State heading", "text": "Runtime states", "props": { "fontFamily": "Segoe UI", "fontSize": 20, "fontWeight": 600, "fill": "#202B35" } },
+            {
+              "type": "frame",
+              "name": "State examples",
+              "width": 1008,
+              "height": 224,
+              "props": { "layout": "horizontal", "gap": 16 },
+              "children": [
+                {
+                  "type": "frame",
+                  "name": "Running state",
+                  "width": 496,
+                  "height": 224,
+                  "props": { "fill": "#FFFFFF", "stroke": "#D9DDE1", "strokeWeight": 1, "cornerRadius": 12, "layout": "vertical", "gap": 10, "padding": 20 },
+                  "children": [
+                    { "type": "text", "name": "Running title", "text": "Running · measured progress", "width": 456, "props": { "fontFamily": "Segoe UI", "fontSize": 16, "fontWeight": 600, "fill": "#202B35" } },
+                    { "type": "text", "name": "Running counters", "text": "Scanned [count] · Skipped [count] · Errors [count]\nCurrent file [local path]", "width": 456, "props": { "fontFamily": "Segoe UI", "fontSize": 14, "fontWeight": 400, "lineHeight": "150%", "fill": "#52606C" } },
+                    { "type": "text", "name": "Running action", "text": "Cancel scan", "width": 456, "props": { "fontFamily": "Segoe UI", "fontSize": 14, "fontWeight": 600, "fill": "#2359B0" } }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "name": "Partial state",
+                  "width": 496,
+                  "height": 224,
+                  "props": { "fill": "#FFFFFF", "stroke": "#D9DDE1", "strokeWeight": 1, "cornerRadius": 12, "layout": "vertical", "gap": 10, "padding": 20 },
+                  "children": [
+                    { "type": "text", "name": "Partial title", "text": "Unknown · coverage incomplete", "width": 456, "props": { "fontFamily": "Segoe UI", "fontSize": 16, "fontWeight": 600, "fill": "#87530C" } },
+                    { "type": "text", "name": "Partial reason", "text": "Show the actual missing engine, stale database, skipped files, or access errors. Never imply Clean.", "width": 456, "props": { "fontFamily": "Segoe UI", "fontSize": 14, "fontWeight": 400, "lineHeight": "150%", "fill": "#52606C" } }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

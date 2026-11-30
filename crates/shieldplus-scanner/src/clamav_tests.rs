@@ -1,0 +1,99 @@
+use std::{
+    io::Cursor,
+    time::{Duration, UNIX_EPOCH},
+};
+
+use shieldplus_contracts::scan::{ScanIssue, ScanIssueKind};
+
+use crate::clamav::{
+    ClamAvLine, ClamAvProgress, ScanMetrics, capture_stderr, consume_line, is_signature_fresh,
+    parse_clamav_version, parse_scan_line,
+};
+
+#[test]
+fn parses_clamav_version_and_database_build_time() {
+    let info = parse_clamav_version("ClamAV 1.5.3/28096/Tue Aug 18 13:27:40 2026\n")
+        .expect("supported ClamAV version output");
+
+    assert_eq!(info.engine_version, "1.5.3");
+    assert_eq!(info.database_version, 28096);
+    assert_eq!(
+        info.database_built_at,
+        UNIX_EPOCH + Duration::from_secs(1_787_059_660)
+    );
+}
+
+#[test]
+fn rejects_unparseable_or_future_signature_dates_as_fresh() {
+    assert!(parse_clamav_version("ClamAV unknown").is_none());
+    assert!(parse_clamav_version("ClamAV 1.5.3/28096/Tue Feb 31 13:27:40 2026").is_none());
+    let built_at = UNIX_EPOCH + Duration::from_hours(500_000);
+    let now = UNIX_EPOCH + Duration::from_secs(1_799_999_999);
+    assert!(!is_signature_fresh(built_at, now, Duration::from_secs(60)));
+}
+
+#[test]
+fn signature_freshness_uses_an_inclusive_age_limit() {
+    let now = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
+    let built_at = now - Duration::from_hours(168);
+    assert!(is_signature_fresh(built_at, now, Duration::from_hours(168)));
+}
+
+#[test]
+fn parses_scan_results_without_misreading_windows_drive_colons() {
+    assert_eq!(
+        parse_scan_line(r"C:\Users\A & B\Downloads\sample.txt: Win.Test.Signature FOUND"),
+        ClamAvLine::Detection {
+            path: r"C:\Users\A & B\Downloads\sample.txt".to_owned(),
+            signature: "Win.Test.Signature".to_owned(),
+        }
+    );
+    assert_eq!(
+        parse_scan_line(r"D:\scan\sample.txt: OK"),
+        ClamAvLine::Scanned(r"D:\scan\sample.txt".to_owned())
+    );
+}
+
+#[test]
+fn treats_size_limit_and_access_errors_as_incomplete_coverage() {
+    assert!(matches!(
+        parse_scan_line(r"C:\large.bin: Heuristics.Limits.Exceeded FOUND"),
+        ClamAvLine::Skipped { .. }
+    ));
+    assert!(matches!(
+        parse_scan_line(r"C:\locked.bin: Can't open file ERROR"),
+        ClamAvLine::Error { .. }
+    ));
+}
+
+#[test]
+fn retains_path_and_reason_for_skipped_and_inaccessible_files() {
+    let mut metrics = ScanMetrics::default();
+    let mut progress = |_: ClamAvProgress| {};
+
+    consume_line(
+        r"C:\locked.bin: Can't open file ERROR",
+        &mut metrics,
+        &mut progress,
+    );
+
+    assert_eq!(metrics.error_files, 1);
+    assert_eq!(
+        metrics.issues,
+        vec![ScanIssue {
+            kind: ScanIssueKind::Error,
+            path: Some(r"C:\locked.bin".to_owned()),
+            reason: "Can't open file ERROR".to_owned(),
+        }]
+    );
+}
+
+#[test]
+fn captures_a_bounded_human_readable_stderr_summary() {
+    let output = capture_stderr(Cursor::new(b"first line\r\nsecond line\n"));
+
+    assert_eq!(output, "first line second line");
+
+    let oversized = capture_stderr(Cursor::new(vec![b'x'; 8_192]));
+    assert!(oversized.len() <= 512);
+}

@@ -1,0 +1,2 @@
+ShieldPlus Sprint 1 local scanner fixture.
+This text contains no executable content or known test signature.

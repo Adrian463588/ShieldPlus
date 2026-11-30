@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Core Tauri APIs for the ShieldPlus main window; no shell, filesystem, dialog, or network plugin permissions.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

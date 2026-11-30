@@ -1,0 +1,14 @@
+flowchart TD
+  A[Filesystem events] --> S[Windows Security Service]
+  B[USB device arrival] --> S
+  C[Persisted schedules] --> S
+  S --> G{Sprint 1 gates accepted?}
+  G -->|No| X[No scan or protection claim]
+  G -->|Yes| P[Normalize, deduplicate, validate]
+  P --> Q[Bounded scan queue]
+  Q --> R[Production ClamAV and YARA-X]
+  R --> T[Response policy and journal]
+  T --> D[(Service-owned SQLite)]
+  D --> I[Authenticated local IPC]
+  I --> U[Existing Tauri frontend]
+  Q -. overflow or restart .-> M[Reconcile and mark coverage degraded]

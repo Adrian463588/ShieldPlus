@@ -1,0 +1,25 @@
+/target/
+/apps/desktop/node_modules/
+/apps/desktop/dist/
+/apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/gen/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local environment secrets and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local profiles, duplicated archives, and private native test data
+/.playwright-mcp/
+/ShieldPlus_Revision_02/
+/ShieldPlus_Sprint_03_07/
+/ShieldPlus_Sprint_03_07.zip
+/revisions/Revision_04/evidence/fixtures/native-shell-sandbox-20261201/
+

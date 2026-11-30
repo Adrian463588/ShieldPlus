@@ -1,0 +1,24 @@
+# Design — Sprint 1 local scan integration
+
+## Boundaries
+
+- React calls typed Tauri commands; it receives no database or filesystem capability.
+- Rust owns scan requests, engine readiness, verdict aggregation, persistence, cancellation, and the progress channel.
+- `clamscan.exe` is launched by absolute path with argument vectors, never through a shell or the existing `.cmd` wrapper. It receives only app-selected scan targets and explicit read-only flags.
+- YARA-X consumes a reviewed active rule generation. An absent or invalid generation is `Unavailable`; the test-only benign rule is never included in production resources.
+- A local SQLite migration stores scan jobs and results. Until the Windows Security Service and authenticated pipe exist, this slice runs in the unprivileged desktop backend and cannot continue after the UI process exits.
+
+## Verdict rules
+
+- Any engine detection yields `Detected`, while preserving incomplete coverage details.
+- `Clean` requires fresh ClamAV signatures, a valid active YARA-X rule generation, both engines completing, and zero skipped or failed files.
+- Missing/stale engine, engine timeout, inaccessible file, parser error, or skipped content yields `Unknown`/`Partial`; no implicit clean.
+- Cancelled work stays `Cancelled` and is persisted as a terminal state.
+
+## Security limits
+
+No service privilege, arbitrary shell, engine update, quarantine, restore, deletion, or real-time protection is added. File access is limited to the current user. These limits must remain visible in status and documentation.
+
+## Revision 04 implementation status
+
+The contract, ClamAV adapter, test-only YARA-X module, in-process Tauri commands/channel, Quick Scan UI flow, and native benign run are implemented. The target design above remains normative for the full change, but the delivered slice has no SQLite migration: the latest report is only in desktop-process memory. `start_quick_scan` returns its terminal report; `get_last_scan` does not survive restart. The Tauri commands do not implement the Windows Service named pipe or service authentication. Release builds currently have no packaged ClamAV configuration. YARA-X is not wired into runtime scans because there is no reviewed active production rule generation. These gaps keep the change open and the Sprint 1 acceptance gate blocked.

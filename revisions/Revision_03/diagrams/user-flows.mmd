@@ -1,0 +1,10 @@
+flowchart TD
+  Welcome --> Overview
+  Overview --> ReviewScope[Choose scan design]
+  ReviewScope --> DemoProgress[Progress layout only]
+  DemoProgress --> DemoResults[Illustrative result layout]
+  DemoResults --> EmptyQuarantine[Quarantine empty state]
+  Overview --> Theme[Settings: choose local theme]
+  Theme --> Overview
+  Warning[Service/engine unavailable] --> Unknown[Unknown / Unsupported]
+  Unknown --> Recovery[Review docs or open Windows Security]

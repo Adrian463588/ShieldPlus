@@ -1,0 +1,24 @@
+erDiagram
+  SCAN_JOB ||--o{ SCAN_RESULT : contains
+  SCAN_RESULT ||--o{ DETECTION : reports
+  DETECTION ||--o{ QUARANTINE : may_isolate
+  ENGINE_GENERATION ||--o{ SCAN_JOB : pins
+  SCHEDULE ||--o{ SCAN_JOB : triggers
+  SCAN_JOB ||--o{ EVENT : correlates
+  UPDATE_JOB ||--o{ EVENT : correlates
+  FIREWALL_RULE ||--o{ EVENT : correlates
+  EXCLUSION }o--|| SETTINGS : revision_policy
+  ACTION_JOURNAL }o--|| EVENT : correlation
+
+  SCAN_JOB { string id PK; string mode; string status; string generation FK; string schedule_id FK }
+  SCAN_RESULT { string id PK; string job_id FK; string file_identity; string verdict; string coverage_json }
+  DETECTION { string id PK; string result_id FK; string engine; string rule_id; string severity }
+  QUARANTINE { string id PK; string detection_id FK; string vault_id UK; string sha256; string state }
+  ENGINE_GENERATION { string id PK; string engine; string version; string manifest_hash; datetime verified_at }
+  SCHEDULE { string id PK; string kind; string timezone; datetime next_run; boolean enabled }
+  EVENT { string id PK; datetime timestamp; string severity; string correlation_id; string redacted_details_json }
+  FIREWALL_RULE { string id PK; string owner_id; string application_identity; string platform_rule_id; int revision }
+  SETTINGS { string key PK; string value_json; int revision }
+  UPDATE_JOB { string id PK; string provider; string version; string state; boolean reboot_required }
+  EXCLUSION { string id PK; string scope; string reason; string actor; int revision }
+  ACTION_JOURNAL { string id PK; string kind; string target_id; string state; string correlation_id }
