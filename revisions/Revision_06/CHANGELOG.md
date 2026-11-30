@@ -7,3 +7,4 @@
 - Updated canonical release/master-spec licensing notes to match the existing GPL-3.0-or-later Cargo declaration while retaining third-party distribution review gates.
 - Added the commit, push, pull request, check, and merge policy to root `AGENTS.md` per repository-owner instruction.
 - Prepared Revision_06 repository and source-release evidence.
+- Corrected the one-character `actions/setup-node` SHA typo found by the first GitHub Actions run.

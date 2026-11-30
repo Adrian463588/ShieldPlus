@@ -7,7 +7,8 @@
 | Publish best-practice README and source-download link at the top | BLOCKED | README is prepared; release URL must resolve after the tag is published. |
 | Add open-source license and contribution/security guidance | BLOCKED | Files are prepared; verify on merged `main`. |
 | Align version metadata to `0.1.0-alpha.1` | VERIFIED | Cargo, npm, lockfile, and Tauri config; `cargo check --workspace` succeeded. |
-| Commit, push, and merge via PR | NOT RUN | Initial branch and PR/CI are pending. |
+| Commit and push via PR | VERIFIED | PR #1 is open; follow-up CI after the setup-node pin correction is pending. |
+| Merge after required CI passes | NOT RUN | Do not merge before all required jobs pass. |
 | Publish source-only prerelease and verify its download URL | NOT RUN | Must follow a passing PR and merge. |
 | Sprint 1/Sprint 2 antivirus acceptance | NOT ACCEPTED | Explicitly blocked/not implemented as recorded in Revision_05. |
 
