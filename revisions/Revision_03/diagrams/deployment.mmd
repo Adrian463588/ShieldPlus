@@ -1,0 +1,22 @@
+flowchart LR
+  subgraph Win11[Windows 11 x64 — planned deployment]
+    subgraph User[Interactive user session]
+      WebView[WebView2: React UI]
+      Host[Tauri host: unprivileged]
+    end
+    Service[Restricted Windows service]
+    Worker[Isolated scan worker]
+    DB[(SQLite sole writer)]
+    Engines[ClamAV / YARA-X adapters]
+    WebView -->|typed invoke| Host
+    Host -. authenticated local IPC, future .-> Service
+    Service --> Worker
+    Worker --> Engines
+    Service --> DB
+  end
+  Defender[Microsoft Defender / Windows Security]
+  Win11 -. must remain enabled .-> Defender
+  style Service stroke-dasharray: 5 5
+  style Worker stroke-dasharray: 5 5
+  style DB stroke-dasharray: 5 5
+  style Engines stroke-dasharray: 5 5

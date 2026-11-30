@@ -1,0 +1,9 @@
+sequenceDiagram
+  participant UI as React WebView
+  participant Host as Tauri command
+  participant Contract as shieldplus-contracts
+  UI->>Host: invoke get_foundation_status()
+  Host->>Contract: FoundationStatus::sprint_zero()
+  Contract-->>Host: Unknown and NotImplemented
+  Host-->>UI: typed FoundationStatus
+  Note over UI,Contract: Read-only; no file access, service query, database, or protection operation

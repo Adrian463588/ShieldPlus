@@ -1,0 +1,17 @@
+# Data schema (logical, proposed)
+SQLite local, service sole writer, WAL only after compatibility evaluation, foreign keys on, transactional migrations and backup before migration. UTC timestamps; display local timezone. UUID identifiers. Tables:
+- scan_job(id, mode, scope_json, status, created_at, started_at, ended_at, generation, scanned, skipped, detected, errors, cancel_requested)
+- scan_result(id, job_id FK, file_identity, path, sha256, verdict, reason, coverage_json, timestamp)
+- detection(id, result_id FK, engine, rule_id, severity, confidence, action_state)
+- quarantine(id, detection_id FK, original_path, vault_id UNIQUE, sha256, size, state, created_at, restored_at)
+- engine_generation(id, engine, version, signature_version, source, verified_at, active, manifest_hash)
+- event(id, timestamp, category, severity, correlation_id, redacted_details_json)
+- firewall_rule(id, owner_id, application_identity, direction, action, profile, state, platform_rule_id)
+- schedule(id, kind, scope_json, timezone, next_run, enabled)
+- settings(key PRIMARY KEY, value_json, revision, updated_at)
+- update_job(id, provider, version, state, error_code, reboot_required)
+Indexes on job/date, event/date/severity, quarantine/state, rule/platform ID. Retention proposed 30 days detailed scan/activity logs, user configurable; preserve quarantine until explicit removal. Never store full file contents in DB; vault separate. Encrypt sensitive secrets with OS facilities; protect DB with ACL. Journal quarantine transitions pending -> isolated -> restored/deleted or failed; verify file hash before state commit. Recovery reconciles journal and vault. Export redacted by default. No database access from frontend.
+
+
+## Revision 02 alignment
+Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.

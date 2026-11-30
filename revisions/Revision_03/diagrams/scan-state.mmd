@@ -1,0 +1,15 @@
+stateDiagram-v2
+  [*] --> Unknown
+  Unknown --> Queued: verified service accepts scope
+  Queued --> Running: worker starts
+  Queued --> Cancelled: user cancels
+  Running --> Cancelling: cooperative stop
+  Cancelling --> Partial: worker acknowledges stop
+  Running --> Complete: all required paths and engines complete
+  Running --> Partial: skipped path or engine error
+  Running --> Failed: no trustworthy result
+  Complete --> [*]
+  Partial --> [*]
+  Failed --> [*]
+  Cancelled --> [*]
+  note right of Unknown: Sprint 0 has no scan job; starts and remains Unknown

@@ -1,0 +1,9 @@
+# Local IPC contract
+Versioned length-prefixed messages on authenticated Windows named pipe; bounded message size (proposed 1 MiB), request ID, version, typed operation and payload. Reject malformed, unknown version, unauthorized and oversized requests. No arbitrary commands, SQL, DLL path or shell strings.
+
+Operations: GetHealth, StartScan(mode, scope), GetScan(job_id), PauseScan, ResumeScan, CancelScan, ListEvents(cursor, limit), ListQuarantine, Restore(id, conflict_policy), DeleteQuarantine(id), ListRules, ApplyRule(rule, expected_revision), PreviewCleanup, ExecuteCleanup(preview_id), ListUpdates, InstallUpdate(update_id), GetSettings, SetSetting(key, value, expected_revision).
+Read access scoped by caller identity; admin authorization for global policy, restore/delete, firewall and install. Service validates paths/identity even if UI has picker. Destructive preview expires and binds user, scope, identity and revision. Events carry sequence and timestamp; reconnect with snapshot + gap detection. Error codes: Unauthorized, InvalidInput, Unsupported, Conflict, Busy, EngineUnavailable, PartialCoverage, Timeout, Internal. Health states: Healthy, Degraded, Disabled, Unknown, Unsupported; per capability coverage. Scan states queued/running/paused/cancelling/completed/partial/failed/cancelled. Verdict Clean/Detected/Suspicious/Unknown/Error; no implicit Clean. Contract changes additive or negotiated; tests for old client/new service and vice versa.
+
+
+## Revision 02 alignment
+Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.
