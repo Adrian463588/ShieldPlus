@@ -1,9 +1,41 @@
 #[cfg(windows)]
-fn main() -> windows_service::Result<()> {
+fn main() -> std::process::ExitCode {
     use shieldplus_service::SERVICE_NAME;
     use windows_service::service_dispatcher;
 
-    service_dispatcher::start(SERVICE_NAME, ffi_service_main)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--local-session" | "--pipe-name" | "--data-dir"))
+    {
+        return run_local_console(&args);
+    }
+
+    if let Err(error) = service_dispatcher::start(SERVICE_NAME, ffi_service_main) {
+        eprintln!("ShieldPlus SCM dispatcher failed: {error}");
+        return std::process::ExitCode::FAILURE;
+    }
+    std::process::ExitCode::SUCCESS
+}
+
+#[cfg(windows)]
+fn run_local_console(args: &[String]) -> std::process::ExitCode {
+    use shieldplus_service::{config::ServiceConfig, server::ServiceHost};
+    use std::{sync::atomic::Ordering, thread, time::Duration};
+
+    let config = ServiceConfig::from_args(args);
+    let mut host = match ServiceHost::start(config) {
+        Ok(h) => h,
+        Err(err) => {
+            eprintln!("Failed starting ShieldPlus local session host: {err}");
+            return std::process::ExitCode::FAILURE;
+        }
+    };
+    while !host.ctx.shutdown.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(250));
+    }
+    host.shutdown();
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(windows)]
@@ -19,7 +51,7 @@ fn service_main(_: Vec<std::ffi::OsString>) {
 
 #[cfg(windows)]
 fn serve() -> windows_service::Result<()> {
-    use shieldplus_service::SERVICE_NAME;
+    use shieldplus_service::{SERVICE_NAME, config::ServiceConfig, server::ServiceHost};
     use std::{sync::mpsc, time::Duration};
     use windows_service::{
         service::{
@@ -39,17 +71,38 @@ fn serve() -> windows_service::Result<()> {
         ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
         _ => ServiceControlHandlerResult::NotImplemented,
     })?;
+
     let mut status = ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
-        current_state: ServiceState::Running,
-        controls_accepted: ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+        current_state: ServiceState::StartPending,
+        controls_accepted: ServiceControlAccept::empty(),
         exit_code: ServiceExitCode::Win32(0),
-        checkpoint: 0,
-        wait_hint: Duration::ZERO,
+        checkpoint: 1,
+        wait_hint: Duration::from_secs(5),
         process_id: None,
     };
     handle.set_service_status(status.clone())?;
+
+    let mut host = match ServiceHost::start(ServiceConfig::from_args(&[])) {
+        Ok(h) => h,
+        Err(err) => {
+            eprintln!("ShieldPlus service initialization error: {err}");
+            status.current_state = ServiceState::Stopped;
+            status.exit_code = ServiceExitCode::Win32(1);
+            let _ = handle.set_service_status(status);
+            return Ok(());
+        }
+    };
+
+    status.current_state = ServiceState::Running;
+    status.controls_accepted = ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN;
+    status.checkpoint = 0;
+    status.wait_hint = Duration::ZERO;
+    handle.set_service_status(status.clone())?;
+
     let _ = stopped.recv();
+    host.shutdown();
+
     status.current_state = ServiceState::Stopped;
     status.controls_accepted = ServiceControlAccept::empty();
     handle.set_service_status(status)

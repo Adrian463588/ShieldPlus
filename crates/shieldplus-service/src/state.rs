@@ -1,0 +1,566 @@
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    fs,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use shieldplus_contracts::{
+    CapabilityState, CapabilityStatus,
+    protection::{ResourceProfile, ServiceConnectionState},
+    scan::{
+        EngineStatus, EngineStatusState, QuarantineItem, RuntimeStatus, ScanJobStatus, ScanMode,
+        ScanProgress, ScanReport, ScanRequest, ScanVerdict,
+    },
+    utilities::{CleanupPreview, ShredPreview},
+};
+use shieldplus_scanner::{
+    YaraScanner,
+    clamav::ClamAvScanner,
+    pipeline::{PipelineConfig, run_scan_pipeline},
+    quarantine::QuarantineManager,
+    updater::UpdateManager,
+};
+use shieldplus_storage::Storage;
+use shieldplus_windows::{network::query_firewall_profiles, system::query_power_and_gaming_state};
+use uuid::Uuid;
+
+use crate::config::{ServiceConfig, ServiceRuntimeMode};
+
+#[derive(Debug, Clone)]
+pub struct ActiveScanHandle {
+    pub job_id: String,
+    pub progress: ScanProgress,
+    pub paused: Arc<AtomicBool>,
+    pub cancelled: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Default)]
+pub struct MonitorTelemetry {
+    pub active: bool,
+    pub watched_paths: Vec<String>,
+    pub queued_events: u64,
+    pub processed_events: u64,
+    pub overflow_reconciliations: u64,
+    pub coverage_gap: bool,
+    pub last_event_unix_seconds: Option<u64>,
+    pub recent_burst_events: Vec<(u64, String, String)>,
+}
+
+pub type CleanupPreviewEntry = (u64, CleanupPreview, HashMap<String, Vec<PathBuf>>);
+
+#[derive(Debug, Default)]
+pub struct CachedPreviewState {
+    pub cleanup_previews: HashMap<String, CleanupPreviewEntry>,
+    pub shred_previews: HashMap<String, (u64, ShredPreview)>,
+}
+
+/// Shared service runtime state owning SQLite persistence, quarantine vault, update manager,
+/// active scan handles, and background monitor telemetry.
+pub struct ServiceContext {
+    pub config: ServiceConfig,
+    pub storage: Storage,
+    pub quarantine: QuarantineManager,
+    pub updater: UpdateManager,
+    pub shutdown: Arc<AtomicBool>,
+    pub active_scan: Mutex<Option<ActiveScanHandle>>,
+    pub monitor: Mutex<MonitorTelemetry>,
+    pub previews: Mutex<CachedPreviewState>,
+    pub recent_errors: Mutex<Vec<String>>,
+    watcher_control: Mutex<Option<WatcherGroup>>,
+}
+
+struct WatcherGroup {
+    stop_flag: Arc<AtomicBool>,
+    handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl ServiceContext {
+    /// Opens SQLite storage, recovers interrupted quarantine journals, and loads bundled signed assets.
+    ///
+    /// # Errors
+    /// Returns an error string if critical data directories or SQLite initialization fails.
+    pub fn open(config: ServiceConfig) -> Result<Self, String> {
+        fs::create_dir_all(&config.data_dir)
+            .map_err(|e| format!("Failed creating service data directory: {e}"))?;
+        let db_path = config.data_dir.join("shieldplus.db");
+        let storage =
+            Storage::open(&db_path).map_err(|e| format!("Failed opening SQLite storage: {e}"))?;
+        let quarantine = QuarantineManager::new(config.data_dir.join("vault"))
+            .map_err(|e| format!("Failed initializing quarantine vault: {e}"))?;
+        let _ = quarantine.recover_pending_journals(&storage);
+
+        let updater = UpdateManager::new(&config.data_dir)
+            .map_err(|e| format!("Failed initializing update manager: {e}"))?;
+        if let Some(res_dir) = &config.resource_dir {
+            let _ = updater.bootstrap_bundled_resources(res_dir, &storage);
+        }
+
+        Ok(Self {
+            config,
+            storage,
+            quarantine,
+            updater,
+            shutdown: Arc::new(AtomicBool::new(false)),
+            active_scan: Mutex::new(None),
+            monitor: Mutex::new(MonitorTelemetry::default()),
+            previews: Mutex::new(CachedPreviewState::default()),
+            recent_errors: Mutex::new(Vec::new()),
+            watcher_control: Mutex::new(None),
+        })
+    }
+
+    pub fn record_error(&self, err: &str) {
+        if let Ok(mut guard) = self.recent_errors.lock() {
+            guard.insert(0, err.to_owned());
+            guard.truncate(20);
+        }
+    }
+
+    pub fn log_event(&self, category: &str, severity: &str, title: &str, summary: &str) {
+        let corr = Uuid::new_v4().to_string();
+        if let Err(err) = self
+            .storage
+            .record_event(category, severity, title, summary, &corr, summary)
+        {
+            self.record_error(&format!("Failed recording activity event: {err}"));
+        }
+    }
+
+    pub fn push_notification(&self, severity: &str, title: &str, body: &str, action_route: &str) {
+        if let Err(err) = self
+            .storage
+            .push_notification(severity, title, body, action_route)
+        {
+            self.record_error(&format!("Failed pushing notification: {err}"));
+        }
+    }
+
+    #[must_use]
+    pub fn discover_clamav(&self) -> Option<ClamAvScanner> {
+        let managed = self.updater.clamav_db_dir();
+        ClamAvScanner::discover_installed(Some(&managed), Duration::from_mins(20))
+            .ok()
+            .flatten()
+    }
+
+    #[must_use]
+    pub fn load_yara(&self) -> Option<(YaraScanner, String)> {
+        self.updater.load_active_yara(&self.storage).ok().flatten()
+    }
+
+    #[must_use]
+    pub fn effective_resource_profile(&self) -> (ResourceProfile, Option<bool>, bool) {
+        let configured = self
+            .storage
+            .get_settings()
+            .map_or(ResourceProfile::Balanced, |s| s.resource_profile);
+        let (on_battery, fullscreen) = query_power_and_gaming_state();
+        let active_profile = if configured == ResourceProfile::Gaming || fullscreen {
+            ResourceProfile::Gaming
+        } else if configured == ResourceProfile::Battery || on_battery == Some(true) {
+            ResourceProfile::Battery
+        } else {
+            configured
+        };
+        (active_profile, on_battery, fullscreen)
+    }
+
+    /// Computes live `RuntimeStatus` directly from engine probes, service mode, and Windows firewall.
+    #[must_use]
+    #[allow(clippy::too_many_lines)]
+    pub fn runtime_status(&self) -> RuntimeStatus {
+        let clamav_scanner = self.discover_clamav();
+        let clamav = match clamav_scanner.as_ref().map(ClamAvScanner::probe) {
+            Some(Ok((ver, true))) => EngineStatus {
+                state: EngineStatusState::Available,
+                version: Some(ver.engine_version),
+                signature_version: Some(ver.database_version),
+                built_at_unix_seconds: ver
+                    .database_built_at
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_secs()),
+                reason: "ClamAV engine and fresh signatures ready.".to_owned(),
+            },
+            Some(Ok((ver, false))) => EngineStatus {
+                state: EngineStatusState::Stale,
+                version: Some(ver.engine_version),
+                signature_version: Some(ver.database_version),
+                built_at_unix_seconds: ver
+                    .database_built_at
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_secs()),
+                reason: "ClamAV signatures are older than 7 days; run FreshClam update.".to_owned(),
+            },
+            Some(Err(err)) => EngineStatus {
+                state: EngineStatusState::Error,
+                version: None,
+                signature_version: None,
+                built_at_unix_seconds: None,
+                reason: format!("ClamAV probe failed: {err}"),
+            },
+            None => EngineStatus {
+                state: EngineStatusState::Unavailable,
+                version: None,
+                signature_version: None,
+                built_at_unix_seconds: None,
+                reason: "ClamAV engine or signature database is not installed.".to_owned(),
+            },
+        };
+
+        let yara_gen = self.load_yara().map(|(_, gen_id)| gen_id);
+        let yara_x = if let Some(gen_id) = yara_gen {
+            EngineStatus {
+                state: EngineStatusState::Available,
+                version: Some(gen_id),
+                signature_version: None,
+                built_at_unix_seconds: None,
+                reason: "Compiled active YARA-X ruleset loaded.".to_owned(),
+            }
+        } else {
+            EngineStatus {
+                state: EngineStatusState::Unavailable,
+                version: None,
+                signature_version: None,
+                built_at_unix_seconds: None,
+                reason: "No verified YARA-X ruleset loaded.".to_owned(),
+            }
+        };
+
+        let monitoring_active = self.monitor.lock().is_ok_and(|m| m.active);
+        let usb_ready = !self.shutdown.load(Ordering::Relaxed);
+        let fw_profiles = query_firewall_profiles();
+        let firewall_active = if fw_profiles.iter().any(|p| p.enabled == Some(true)) {
+            Some(true)
+        } else if fw_profiles.iter().all(|p| p.enabled == Some(false)) {
+            Some(false)
+        } else {
+            None
+        };
+
+        let (resource_profile, _, _) = self.effective_resource_profile();
+
+        let service_connection = match self.config.mode {
+            ServiceRuntimeMode::ScmService => ServiceConnectionState::ScmRunning,
+            ServiceRuntimeMode::LocalSession | ServiceRuntimeMode::IsolatedTest => {
+                ServiceConnectionState::LocalSession
+            }
+        };
+
+        let windows_service = EngineStatus {
+            state: EngineStatusState::Available,
+            version: Some(self.config.mode.as_str().to_owned()),
+            signature_version: None,
+            built_at_unix_seconds: None,
+            reason: match self.config.mode {
+                ServiceRuntimeMode::ScmService => {
+                    "ShieldPlus Windows service running under LocalService.".to_owned()
+                }
+                ServiceRuntimeMode::LocalSession => {
+                    "Local protection service running for the current Windows session.".to_owned()
+                }
+                ServiceRuntimeMode::IsolatedTest => {
+                    "Isolated ShieldPlus test service running.".to_owned()
+                }
+            },
+        };
+
+        let protection = match (clamav.state, yara_x.state, monitoring_active) {
+            (EngineStatusState::Available, EngineStatusState::Available, true) => {
+                CapabilityStatus {
+                    state: CapabilityState::Healthy,
+                    reason: Cow::Borrowed(
+                        "Dual scan engines and user-mode folder monitoring are active.",
+                    ),
+                }
+            }
+            (
+                EngineStatusState::Available | EngineStatusState::Stale,
+                EngineStatusState::Available,
+                _,
+            )
+            | (EngineStatusState::Unavailable, EngineStatusState::Available, true) => {
+                CapabilityStatus {
+                    state: CapabilityState::Degraded,
+                    reason: Cow::Borrowed(
+                        "Core scanning is active, while real-time monitoring or fresh ClamAV coverage needs attention.",
+                    ),
+                }
+            }
+            _ => CapabilityStatus {
+                state: CapabilityState::Disabled,
+                reason: Cow::Borrowed("Monitoring is off or scan engines are incomplete."),
+            },
+        };
+
+        RuntimeStatus {
+            protection,
+            clamav,
+            yara_x,
+            windows_service,
+            service_connection,
+            monitoring_active,
+            usb_protection_ready: usb_ready,
+            firewall_active,
+            resource_profile,
+        }
+    }
+
+    /// Launches a background scan job unless another job is already running.
+    ///
+    /// # Errors
+    /// Returns an error string if another scan is active.
+    pub fn start_background_scan(
+        self: &Arc<Self>,
+        request: ScanRequest,
+    ) -> Result<ScanProgress, String> {
+        let mut active_guard = self
+            .active_scan
+            .lock()
+            .map_err(|_| "Scan mutex poisoned".to_owned())?;
+        if let Some(existing) = active_guard.as_ref()
+            && matches!(
+                existing.progress.status,
+                ScanJobStatus::Queued | ScanJobStatus::Running | ScanJobStatus::Paused
+            )
+        {
+            return Err("Another scan job is already in progress.".to_owned());
+        }
+
+        let job_id = format!("scan-{}", Uuid::new_v4());
+        let initial = ScanProgress {
+            job_id: job_id.clone(),
+            status: ScanJobStatus::Queued,
+            mode: request.mode,
+            current_path: None,
+            scanned_files: 0,
+            skipped_files: 0,
+            detected_files: 0,
+            error_files: 0,
+            cached_files: 0,
+            total_files: None,
+        };
+        let paused = Arc::new(AtomicBool::new(false));
+        let cancelled = Arc::new(AtomicBool::new(false));
+
+        *active_guard = Some(ActiveScanHandle {
+            job_id: job_id.clone(),
+            progress: initial.clone(),
+            paused: Arc::clone(&paused),
+            cancelled: Arc::clone(&cancelled),
+        });
+        drop(active_guard);
+
+        let ctx = Arc::clone(self);
+        let jid = job_id.clone();
+        std::thread::Builder::new()
+            .name(format!("scan-{jid}"))
+            .spawn(move || {
+                ctx.execute_scan_job(&jid, &request, &paused, &cancelled);
+            })
+            .map_err(|e| format!("Failed spawning scan worker: {e}"))?;
+
+        Ok(initial)
+    }
+
+    pub fn execute_scan_job(
+        &self,
+        job_id: &str,
+        request: &ScanRequest,
+        paused: &Arc<AtomicBool>,
+        cancelled: &Arc<AtomicBool>,
+    ) -> ScanReport {
+        let clamav = self.discover_clamav();
+        let loaded_yara = self.load_yara();
+        let yara_ref = loaded_yara.as_ref().map(|(s, _)| s);
+        let yara_gen = loaded_yara.as_ref().map(|(_, g)| g.clone());
+
+        let clamav_sig = clamav.as_ref().and_then(|c| c.probe().ok()).map_or_else(
+            || "none".to_owned(),
+            |(v, _)| v.database_version.to_string(),
+        );
+        let exc_rev = self.storage.policy_revision("exclusions_rev").unwrap_or(1);
+        let yara_tag = yara_gen.as_deref().unwrap_or("none");
+
+        let (profile, _, _) = self.effective_resource_profile();
+        let pause_poll_interval =
+            if matches!(profile, ResourceProfile::Battery | ResourceProfile::Gaming) {
+                Duration::from_millis(120)
+            } else {
+                Duration::from_millis(25)
+            };
+
+        let config = PipelineConfig {
+            data_dir: self.config.data_dir.clone(),
+            vault_dir: self.quarantine.vault_dir().to_path_buf(),
+            generation_key: format!("yara={yara_tag};clamav={clamav_sig};exc={exc_rev}"),
+            yara_generation: yara_gen,
+            pause_poll_interval,
+        };
+
+        let combined_cancel = Arc::new(AtomicBool::new(false));
+        let cancel_handle = Arc::clone(cancelled);
+        let shutdown_handle = Arc::clone(&self.shutdown);
+        let report = run_scan_pipeline(
+            job_id,
+            request,
+            &config,
+            &self.storage,
+            yara_ref,
+            clamav.as_ref(),
+            paused,
+            &combined_cancel,
+            |progress| {
+                if cancel_handle.load(Ordering::Relaxed) || shutdown_handle.load(Ordering::Relaxed)
+                {
+                    combined_cancel.store(true, Ordering::Relaxed);
+                }
+                if let Ok(mut guard) = self.active_scan.lock()
+                    && let Some(slot) = guard.as_mut()
+                    && slot.job_id == job_id
+                {
+                    slot.progress = progress;
+                }
+            },
+        );
+
+        let now = now_unix_seconds();
+        if let Err(err) = self.storage.save_scan_report(&report, now) {
+            self.record_error(&format!("Failed saving scan report {job_id}: {err}"));
+        }
+
+        if let Ok(settings) = self.storage.get_settings()
+            && settings.auto_quarantine
+            && !report.findings.is_empty()
+        {
+            self.auto_quarantine_findings(&report);
+        }
+
+        if report.verdict == ScanVerdict::Detected {
+            self.push_notification(
+                "high",
+                "Threat detected during scan",
+                &format!(
+                    "{} file(s) matched detection signatures in {:?} scan.",
+                    report.detected_files, report.mode
+                ),
+                "/scan",
+            );
+        }
+
+        let sev = match report.verdict {
+            ScanVerdict::Detected => "high",
+            ScanVerdict::Unknown => "medium",
+            ScanVerdict::Clean => "info",
+        };
+        self.log_event(
+            "scan",
+            sev,
+            &format!("{:?} scan finished ({:?})", report.mode, report.verdict),
+            &format!(
+                "Scanned {} files, detected {}, skipped {}, errors {}.",
+                report.scanned_files,
+                report.detected_files,
+                report.skipped_files,
+                report.error_files
+            ),
+        );
+
+        if let Ok(mut guard) = self.active_scan.lock()
+            && let Some(slot) = guard.as_ref()
+            && slot.job_id == job_id
+        {
+            *guard = None;
+        }
+        report
+    }
+
+    fn auto_quarantine_findings(&self, report: &ScanReport) {
+        let mut processed = Vec::new();
+        for finding in &report.findings {
+            let lower = finding.path.to_ascii_lowercase();
+            if processed.contains(&lower) {
+                continue;
+            }
+            processed.push(lower);
+            let p = PathBuf::from(&finding.path);
+            if p.is_file() {
+                let res: Result<QuarantineItem, _> = self.quarantine.quarantine_file(
+                    &self.storage,
+                    &p,
+                    finding.engine,
+                    &finding.signature,
+                );
+                if let Ok(item) = res {
+                    self.log_event(
+                        "quarantine",
+                        "high",
+                        "Threat automatically quarantined",
+                        &format!("Isolated {} ({})", item.original_path, finding.signature),
+                    );
+                }
+            }
+        }
+    }
+
+    /// Starts or replaces background `ReadDirectoryChangesW` watchers.
+    pub fn set_watchers(&self, group: Option<(Arc<AtomicBool>, Vec<std::thread::JoinHandle<()>>)>) {
+        if let Ok(mut guard) = self.watcher_control.lock() {
+            if let Some(old) = guard.take() {
+                old.stop_flag.store(true, Ordering::Relaxed);
+                for handle in old.handles {
+                    let _ = handle.join();
+                }
+            }
+            if let Some((stop_flag, handles)) = group {
+                *guard = Some(WatcherGroup { stop_flag, handles });
+            }
+        }
+    }
+}
+
+#[must_use]
+pub fn now_unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[must_use]
+pub fn default_watch_paths() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        let base = PathBuf::from(profile);
+        for sub in ["Downloads", "Desktop"] {
+            let p = base.join(sub);
+            if p.is_dir() {
+                dirs.push(p);
+            }
+        }
+    }
+    if dirs.is_empty() {
+        dirs.push(std::env::temp_dir());
+    }
+    dirs
+}
+
+/// Converts a `ScanMode` into lowercase readable label for events.
+#[must_use]
+pub fn mode_label(mode: ScanMode) -> &'static str {
+    match mode {
+        ScanMode::Quick => "Quick",
+        ScanMode::Full => "Full",
+        ScanMode::Custom => "Custom",
+        ScanMode::Smart => "Smart",
+        ScanMode::Removable => "Removable",
+        ScanMode::Scheduled => "Scheduled",
+        ScanMode::Realtime => "Real-time",
+    }
+}

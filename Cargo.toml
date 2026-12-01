@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "crates/shieldplus-contracts",
+    "crates/shieldplus-windows",
+    "crates/shieldplus-storage",
     "crates/shieldplus-scanner",
     "crates/shieldplus-service",
     "apps/desktop/src-tauri",

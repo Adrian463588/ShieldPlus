@@ -19,6 +19,19 @@ pub enum ScanVerdict {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScanMode {
+    #[default]
+    Quick,
+    Full,
+    Custom,
+    Smart,
+    Removable,
+    Scheduled,
+    Realtime,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EngineStatusState {
@@ -29,7 +42,7 @@ pub enum EngineStatusState {
     NotImplemented,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineStatus {
     pub state: EngineStatusState,
@@ -39,35 +52,53 @@ pub struct EngineStatus {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStatus {
     pub protection: super::CapabilityStatus,
     pub clamav: EngineStatus,
     pub yara_x: EngineStatus,
     pub windows_service: EngineStatus,
+    #[serde(default)]
+    pub service_connection: super::protection::ServiceConnectionState,
+    #[serde(default)]
+    pub monitoring_active: bool,
+    #[serde(default)]
+    pub usb_protection_ready: bool,
+    #[serde(default)]
+    pub firewall_active: Option<bool>,
+    #[serde(default)]
+    pub resource_profile: super::protection::ResourceProfile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ScanJobStatus {
+    Queued,
     Running,
+    Paused,
     Completed,
     Partial,
     Cancelled,
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
     pub job_id: String,
     pub status: ScanJobStatus,
+    #[serde(default)]
+    pub mode: ScanMode,
     pub current_path: Option<String>,
     pub scanned_files: u64,
     pub skipped_files: u64,
     pub detected_files: u64,
     pub error_files: u64,
+    #[serde(default)]
+    pub cached_files: u64,
+    #[serde(default)]
+    pub total_files: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +114,8 @@ pub struct ScanFinding {
     pub engine: ScanEngine,
     pub path: String,
     pub signature: String,
+    #[serde(default)]
+    pub sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +137,8 @@ pub struct ScanIssue {
 #[serde(rename_all = "camelCase")]
 pub struct ScanReport {
     pub job_id: String,
+    #[serde(default)]
+    pub mode: ScanMode,
     pub status: ScanJobStatus,
     pub verdict: ScanVerdict,
     pub clamav: EngineOutcome,
@@ -111,19 +146,37 @@ pub struct ScanReport {
     pub engine_version: Option<String>,
     pub signature_version: Option<u32>,
     pub signature_built_at_unix_seconds: Option<u64>,
+    #[serde(default)]
+    pub yara_generation: Option<String>,
     pub targets: Vec<String>,
     pub scanned_files: u64,
     pub skipped_files: u64,
     pub detected_files: u64,
     pub error_files: u64,
+    #[serde(default)]
+    pub cached_files: u64,
+    #[serde(default)]
+    pub started_at_unix_seconds: u64,
+    #[serde(default)]
+    pub ended_at_unix_seconds: u64,
     pub findings: Vec<ScanFinding>,
     pub issues: Vec<ScanIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanRequest {
+    pub mode: ScanMode,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub use_smart_cache: bool,
 }
 
 pub const SCAN_HISTORY_PAGE_SIZE: u32 = 25;
 pub const SCAN_HISTORY_MAX_PAGE: u32 = 10_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanHistoryEntry {
     pub job_id: String,
@@ -136,7 +189,7 @@ pub struct ScanHistoryEntry {
     pub error_files: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanHistoryPage {
     pub entries: Vec<ScanHistoryEntry>,
@@ -144,17 +197,119 @@ pub struct ScanHistoryPage {
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum QuarantineState {
+    Pending,
+    Isolated,
+    Restored,
+    Deleted,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QuarantineItem {
+    pub id: String,
+    pub vault_id: String,
+    pub original_path: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    pub engine: ScanEngine,
+    pub signature: String,
+    pub state: QuarantineState,
+    pub created_at_unix_seconds: u64,
+    pub restored_at_unix_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RestoreConflictPolicy {
+    FailIfExists,
+    RenameWithSuffix,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExclusionKind {
+    Path,
+    FolderTree,
+    Sha256,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExclusionEntry {
+    pub id: String,
+    pub kind: ExclusionKind,
+    pub value: String,
+    pub reason: String,
+    pub actor: String,
+    pub revision: u64,
+    pub created_at_unix_seconds: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum UpdateChannel {
+    ClamAv,
+    YaraRules,
+    ThreatFeed,
+    VulnerabilityFeed,
+    Application,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateGeneration {
+    pub id: String,
+    pub channel: UpdateChannel,
+    pub version: String,
+    pub signature_version: Option<u32>,
+    pub source: String,
+    pub manifest_hash: String,
+    pub verified_at_unix_seconds: u64,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateJobSummary {
+    pub id: String,
+    pub channel: UpdateChannel,
+    pub version: String,
+    pub state: String,
+    pub message: String,
+    pub reboot_required: bool,
+    pub timestamp_unix_seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateStatusOverview {
+    pub generations: Vec<UpdateGeneration>,
+    pub recent_jobs: Vec<UpdateJobSummary>,
+    pub freshclam_available: bool,
+    pub offline_mode_note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApiErrorCode {
+    Unauthorized,
+    InvalidInput,
+    Unsupported,
+    Conflict,
     Busy,
     EngineUnavailable,
+    PartialCoverage,
+    Timeout,
     ScanNotRunning,
     InvalidState,
     Internal,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiError {
     pub code: ApiErrorCode,

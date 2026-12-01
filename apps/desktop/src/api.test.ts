@@ -1,11 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { cancelScan, getLastScan, getRuntimeStatus, getScanHistory, getScanReport, startQuickScan } from './api';
+import {
+  cancelScan,
+  getLastScan,
+  getProtectionOverview,
+  getRuntimeStatus,
+  getScanHistory,
+  getScanReport,
+  startQuickScan,
+  startScan,
+} from './api';
 
 const invokeMock = vi.mocked(invoke);
 
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(),
+  isTauri: () => false,
   Channel: class {
     onmessage: ((message: unknown) => void) | undefined;
 
@@ -18,38 +28,48 @@ vi.mock('@tauri-apps/api/core', () => ({
 describe('typed desktop API', () => {
   beforeEach(() => invokeMock.mockReset());
 
-  it('requests actual runtime status and the latest backend report', async () => {
+  it('requests actual runtime status, protection overview, and latest report', async () => {
     invokeMock.mockResolvedValue({} as never);
 
     await getRuntimeStatus();
     await getLastScan();
+    await getProtectionOverview();
 
     expect(invokeMock).toHaveBeenNthCalledWith(1, 'get_runtime_status');
     expect(invokeMock).toHaveBeenNthCalledWith(2, 'get_last_scan');
+    expect(invokeMock).toHaveBeenNthCalledWith(3, 'get_protection_overview');
   });
 
-  it('passes a typed progress channel and the returned report through the scan command', async () => {
+  it('passes typed scan request and progress channel through start_scan and start_quick_scan', async () => {
     const report = { jobId: 'quick-1', verdict: 'unknown' };
     const onProgress = vi.fn();
     invokeMock.mockResolvedValue(report as never);
 
-    const result = await startQuickScan(onProgress);
-    const [, args] = invokeMock.mock.calls[0] as unknown as [string, { onProgress: { onmessage: unknown } }];
+    const r1 = await startQuickScan(onProgress);
+    const r2 = await startScan({ mode: 'custom', targets: ['C:\\test'], useSmartCache: true }, onProgress);
 
-    expect(invokeMock).toHaveBeenCalledWith('start_quick_scan', expect.objectContaining({ onProgress: expect.any(Object) }));
-    expect(args.onProgress.onmessage).toBe(onProgress);
-    expect(result).toBe(report);
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      1,
+      'start_quick_scan',
+      expect.objectContaining({ onProgress: expect.any(Object) }),
+    );
+    expect(invokeMock).toHaveBeenNthCalledWith(
+      2,
+      'start_scan',
+      expect.objectContaining({
+        request: { mode: 'custom', targets: ['C:\\test'], useSmartCache: true },
+        onProgress: expect.any(Object),
+      }),
+    );
+    expect(r1).toBe(report);
+    expect(r2).toBe(report);
   });
 
-  it('cancels only the identified running job', async () => {
+  it('cancels only the identified running job and loads history/reports cleanly', async () => {
     invokeMock.mockResolvedValue(undefined as never);
-
     await cancelScan('quick-7');
-
     expect(invokeMock).toHaveBeenCalledWith('cancel_scan', { jobId: 'quick-7' });
-  });
 
-  it('requests a bounded persisted history page and a report by saved job ID', async () => {
     const history = { entries: [], page: 2, hasMore: false };
     const report = { jobId: 'quick-7', verdict: 'unknown' };
     invokeMock.mockResolvedValueOnce(history as never).mockResolvedValueOnce(report as never);
@@ -57,7 +77,7 @@ describe('typed desktop API', () => {
     await getScanHistory(2);
     await getScanReport('quick-7');
 
-    expect(invokeMock).toHaveBeenNthCalledWith(1, 'get_scan_history', { page: 2 });
-    expect(invokeMock).toHaveBeenNthCalledWith(2, 'get_scan_report', { jobId: 'quick-7' });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'get_scan_history', { page: 2 });
+    expect(invokeMock).toHaveBeenNthCalledWith(3, 'get_scan_report', { jobId: 'quick-7' });
   });
 });

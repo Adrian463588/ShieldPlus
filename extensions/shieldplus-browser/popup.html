@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ShieldPlus Web Guard</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="title">ShieldPlus Web Guard</div>
+        <div class="subtitle">Local declarative filtering without HTTPS interception</div>
+      </header>
+      <label class="toggle-row">
+        <input id="toggle-threats" type="checkbox" checked />
+        <span>Block known phishing &amp; malicious domains</span>
+      </label>
+      <label class="toggle-row">
+        <input id="toggle-trackers" type="checkbox" checked />
+        <span>Block common web trackers</span>
+      </label>
+      <div class="status" id="status-line">Blocked requests in session: 0</div>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

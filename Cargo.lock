@@ -4121,36 +4121,76 @@ name = "shieldplus-contracts"
 version = "0.1.0-alpha.1"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
 name = "shieldplus-desktop"
 version = "0.1.0-alpha.1"
 dependencies = [
- "rusqlite",
+ "serde",
  "serde_json",
  "shieldplus-contracts",
- "shieldplus-scanner",
- "shieldplus-service",
+ "shieldplus-windows",
  "tauri",
  "tauri-build",
- "tempfile",
  "uuid",
+ "windows-service",
 ]
 
 [[package]]
 name = "shieldplus-scanner"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "hex",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "shieldplus-contracts",
+ "shieldplus-storage",
+ "shieldplus-windows",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
  "yara-x",
+ "zip",
 ]
 
 [[package]]
 name = "shieldplus-service"
 version = "0.1.0-alpha.1"
 dependencies = [
+ "serde",
+ "serde_json",
+ "shieldplus-contracts",
+ "shieldplus-scanner",
+ "shieldplus-storage",
+ "shieldplus-windows",
+ "tempfile",
+ "uuid",
  "windows-service",
+]
+
+[[package]]
+name = "shieldplus-storage"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "shieldplus-contracts",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
+name = "shieldplus-windows"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "shieldplus-contracts",
+ "tempfile",
+ "windows",
 ]
 
 [[package]]

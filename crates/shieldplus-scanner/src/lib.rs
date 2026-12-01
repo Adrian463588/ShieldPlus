@@ -1,11 +1,15 @@
-use std::time::Duration;
+use std::{fs, path::PathBuf, time::Duration};
 
 use yara_x::{Compiler, Rules, Scanner};
 
 #[cfg(test)]
 mod clamav_tests;
 
+pub mod bundles;
 pub mod clamav;
+pub mod pipeline;
+pub mod quarantine;
+pub mod updater;
 
 pub struct YaraScanner {
     rules: Rules,
@@ -21,6 +25,24 @@ impl YaraScanner {
         compiler
             .add_source(source)
             .map_err(|error| error.to_string())?;
+        Ok(Self {
+            rules: compiler.build(),
+        })
+    }
+
+    /// Compiles one or more `.yar` rule files into a single YARA-X rule set.
+    ///
+    /// # Errors
+    /// Returns an error when any file cannot be read or fails compilation.
+    pub fn compile_files(paths: &[PathBuf]) -> Result<Self, String> {
+        let mut compiler = Compiler::new();
+        for path in paths {
+            let source = fs::read_to_string(path)
+                .map_err(|err| format!("Failed reading {}: {err}", path.display()))?;
+            compiler
+                .add_source(source.as_str())
+                .map_err(|err| format!("Failed compiling {}: {err}", path.display()))?;
+        }
         Ok(Self {
             rules: compiler.build(),
         })

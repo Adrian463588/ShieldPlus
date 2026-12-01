@@ -1,0 +1,14 @@
+{
+  "channel": "yaraRules",
+  "generation": 1,
+  "version": "2026.12.01-1",
+  "builtAtUnixSeconds": 1764589600,
+  "files": [
+    {
+      "path": "baseline.yar",
+      "sha256": "a8439ab0211f8c192a16e0c12fcc062fc72438943781b757740fefa06b55b191",
+      "sizeBytes": 2886
+    }
+  ],
+  "signatureHex": "2b57d739d0dae2d717248cbe0c1d7a83661df726512a98369955bb8fc01d8848ccb17fcd718d7d76a05f244e7405a3bda9bf1652b800a6db93f3cddb68ac6786"
+}

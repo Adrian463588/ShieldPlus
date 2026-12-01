@@ -2,7 +2,7 @@ use std::{
     error::Error,
     fmt,
     io::{self, BufRead, BufReader, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     sync::mpsc::{self, Receiver, SyncSender},
@@ -173,6 +173,41 @@ impl ClamAvScanner {
         })
     }
 
+    /// Returns the resolved `clamscan` executable path.
+    #[must_use]
+    pub fn executable(&self) -> &Path {
+        &self.executable
+    }
+
+    /// Returns the resolved `ClamAV` signature database directory.
+    #[must_use]
+    pub fn database(&self) -> &Path {
+        &self.database
+    }
+
+    /// Discovers an installed `ClamAV` binary and database directory from fixed protected locations.
+    ///
+    /// Returns `Ok(None)` when either `clamscan.exe` or a populated database directory is absent.
+    ///
+    /// # Errors
+    /// Returns an error if configured paths exist in debug env overrides but are invalid.
+    pub fn discover_installed(
+        managed_db_dir: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<Option<Self>, ClamAvError> {
+        if let Some(env_scanner) = Self::from_environment()? {
+            return Ok(Some(env_scanner));
+        }
+
+        let Some(executable) = discover_clamscan_executable() else {
+            return Ok(None);
+        };
+        let Some(database) = discover_clamav_database(managed_db_dir) else {
+            return Ok(None);
+        };
+        Self::new(executable, database, timeout).map(Some)
+    }
+
     /// Reads paths supplied by a development launcher in debug builds.
     /// Release builds require a packaged, protected engine configuration.
     ///
@@ -302,13 +337,61 @@ impl ClamAvScanner {
             ));
         }
 
-        let mut child = self.scan_command(&valid_targets).spawn()?;
+        let command = self.scan_command(&valid_targets);
+        self.execute_command(
+            command,
+            version,
+            signature_fresh,
+            metrics,
+            cancelled,
+            &mut on_progress,
+        )
+    }
+
+    /// Scans an explicit newline-delimited `--file-list` file in a single `ClamAV` invocation.
+    ///
+    /// # Errors
+    /// Returns an error when `file_list` is not an existing file or `ClamAV` fails to start.
+    pub fn scan_file_list(
+        &self,
+        file_list: &Path,
+        cancelled: &AtomicBool,
+        mut on_progress: impl FnMut(ClamAvProgress),
+    ) -> Result<ClamAvScanSummary, ClamAvError> {
+        if !file_list.is_absolute() || !file_list.is_file() {
+            return Err(ClamAvError::InvalidConfiguration(
+                "ClamAV file list must be an existing absolute file path.",
+            ));
+        }
+        let (version, signature_fresh) = self.probe()?;
+        let mut command = self.base_scan_command();
+        command.arg("--file-list").arg(file_list);
+        self.execute_command(
+            command,
+            version,
+            signature_fresh,
+            ScanMetrics::default(),
+            cancelled,
+            &mut on_progress,
+        )
+    }
+
+    fn execute_command(
+        &self,
+        mut command: Command,
+        version: ClamAvVersion,
+        signature_fresh: bool,
+        mut metrics: ScanMetrics,
+        cancelled: &AtomicBool,
+        on_progress: &mut impl FnMut(ClamAvProgress),
+    ) -> Result<ClamAvScanSummary, ClamAvError> {
+        let mut child = command.spawn()?;
         let (termination, exit_status, stderr_output) = run_scan_process(
             &mut child,
             self.timeout,
             cancelled,
             &mut metrics,
-            &mut on_progress,
+            on_progress,
         )?;
 
         if termination == ScanTermination::Completed && !expected_exit(exit_status, &metrics) {
@@ -328,22 +411,25 @@ impl ClamAvScanner {
         ))
     }
 
-    fn scan_command(&self, targets: &[&PathBuf]) -> Command {
+    fn base_scan_command(&self) -> Command {
         let mut command = Command::new(&self.executable);
         command
             .arg("--database")
             .arg(&self.database)
-            .arg("--recursive")
             .arg("--follow-dir-symlinks=0")
             .arg("--follow-file-symlinks=0")
             .arg("--verbose")
             .arg("--no-summary")
-            .arg("--alert-exceeds-max");
-        command.args(targets);
-        command
+            .arg("--alert-exceeds-max")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        command
+    }
+
+    fn scan_command(&self, targets: &[&PathBuf]) -> Command {
+        let mut command = self.base_scan_command();
+        command.arg("--recursive").args(targets);
         command
     }
 
@@ -712,6 +798,83 @@ fn expected_exit(status: ExitStatus, metrics: &ScanMetrics) -> bool {
 fn kill_and_reap(child: &mut Child) -> io::Result<ExitStatus> {
     let _ = child.kill();
     child.wait()
+}
+
+/// Checks whether a directory contains compiled `ClamAV` definition files (`.cvd` or `.cld`).
+#[must_use]
+pub fn has_clamav_database_files(dir: &Path) -> bool {
+    if !dir.is_dir() {
+        return false;
+    }
+    ["main.cvd", "main.cld", "daily.cvd", "daily.cld"]
+        .iter()
+        .any(|file| dir.join(file).is_file())
+}
+
+/// Resolves the `freshclam.exe` executable from fixed protected locations.
+#[must_use]
+pub fn discover_freshclam_executable(clamscan_exe: Option<&Path>) -> Option<PathBuf> {
+    if let Some(exe_dir) = clamscan_exe.and_then(Path::parent) {
+        let sibling = exe_dir.join("freshclam.exe");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    let mut candidates = Vec::new();
+    if let Ok(current_exe) = std::env::current_exe()
+        && let Some(dir) = current_exe.parent()
+    {
+        candidates.push(dir.join("engines").join("clamav").join("freshclam.exe"));
+        candidates.push(
+            dir.join("resources")
+                .join("engines")
+                .join("clamav")
+                .join("freshclam.exe"),
+        );
+    }
+    candidates.push(PathBuf::from(r"C:\Program Files\ClamAV\freshclam.exe"));
+    candidates.push(PathBuf::from(
+        r"C:\Program Files (x86)\ClamAV\freshclam.exe",
+    ));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn discover_clamscan_executable() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(current_exe) = std::env::current_exe()
+        && let Some(dir) = current_exe.parent()
+    {
+        candidates.push(dir.join("engines").join("clamav").join("clamscan.exe"));
+        candidates.push(
+            dir.join("resources")
+                .join("engines")
+                .join("clamav")
+                .join("clamscan.exe"),
+        );
+    }
+    candidates.push(PathBuf::from(r"C:\Program Files\ClamAV\clamscan.exe"));
+    candidates.push(PathBuf::from(r"C:\Program Files (x86)\ClamAV\clamscan.exe"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+fn discover_clamav_database(managed_db_dir: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(managed) = managed_db_dir {
+        candidates.push(managed.to_path_buf());
+    }
+    candidates.push(PathBuf::from(
+        r"C:\ProgramData\ShieldPlus\definitions\clamav",
+    ));
+    candidates.push(PathBuf::from(r"C:\ProgramData\ClamAV"));
+    candidates.push(PathBuf::from(r"C:\Program Files\ClamAV\database"));
+    if let Ok(current_exe) = std::env::current_exe()
+        && let Some(dir) = current_exe.parent()
+    {
+        candidates.push(dir.join("engines").join("clamav").join("database"));
+    }
+    candidates
+        .into_iter()
+        .find(|dir| has_clamav_database_files(dir))
 }
 
 #[cfg(test)]

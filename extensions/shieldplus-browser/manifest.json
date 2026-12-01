@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "ShieldPlus Web Guard",
+  "version": "0.1.0",
+  "description": "Local-first phishing, malicious URL, and tracker blocking using Manifest V3 declarative rules without HTTPS interception.",
+  "permissions": [
+    "declarativeNetRequest",
+    "declarativeNetRequestFeedback",
+    "storage"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "ShieldPlus Web Guard",
+    "default_popup": "popup.html"
+  },
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "threats",
+        "enabled": true,
+        "path": "rules/dnr-phishing-malware.json"
+      },
+      {
+        "id": "trackers",
+        "enabled": true,
+        "path": "rules/dnr-trackers.json"
+      }
+    ]
+  }
+}

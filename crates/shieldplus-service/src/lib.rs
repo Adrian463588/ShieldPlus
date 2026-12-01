@@ -1,3 +1,10 @@
+pub mod auth;
+pub mod config;
+pub mod handlers;
+pub mod monitors;
+pub mod server;
+pub mod state;
+
 /// Name registered with the Windows Service Control Manager.
 pub const SERVICE_NAME: &str = "ShieldPlusSecurityService";
 

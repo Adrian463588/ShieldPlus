@@ -1,0 +1,132 @@
+#![cfg(windows)]
+
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use shieldplus_contracts::utilities::ShredMediaKind;
+use shieldplus_windows::{
+    fs::{
+        detect_media_kind, enumerate_fixed_drives, inspect_file_identity, is_reparse_point,
+        query_disk_space, run_directory_watcher,
+    },
+    network::{list_active_connections, query_firewall_profiles, scoped_rule_name},
+    pipe::{accept_pipe_client, connect_pipe, current_process_user_sid},
+    system::{
+        audit_exploit_mitigations, list_drivers, list_startup_items, query_power_and_gaming_state,
+        read_camera_mic_telemetry, read_os_and_installed_software,
+    },
+};
+
+#[test]
+fn authenticated_named_pipe_round_trips_and_identifies_caller_sid() {
+    let pipe_name = format!(r"\\.\pipe\ShieldPlusTestPipe-{}", std::process::id());
+    let expected_sid = current_process_user_sid().expect("current user SID must resolve");
+    let server_pipe = pipe_name.clone();
+
+    let server = thread::spawn(move || {
+        let (mut stream, identity) =
+            accept_pipe_client(&server_pipe, false, true).expect("accept local pipe client");
+        assert_eq!(identity.pid, std::process::id());
+        assert_eq!(identity.sid, expected_sid);
+        assert!(identity.is_same_user);
+        let msg = stream.read_frame().expect("read request frame");
+        assert_eq!(msg, b"ping");
+        stream.write_frame(b"pong").expect("write response frame");
+    });
+
+    thread::sleep(Duration::from_millis(40));
+    let mut client =
+        connect_pipe(&pipe_name, Duration::from_secs(2)).expect("connect to local pipe server");
+    client.write_frame(b"ping").expect("send frame");
+    let reply = client.read_frame().expect("read reply frame");
+    assert_eq!(reply, b"pong");
+    server.join().expect("server thread completes");
+}
+
+#[test]
+fn filesystem_adapters_inspect_identity_media_drives_and_watch_events() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let file_path = dir.path().join("sample.txt");
+    std::fs::write(&file_path, b"hello shieldplus").expect("write fixture");
+
+    assert!(!is_reparse_point(&file_path));
+    let ident = inspect_file_identity(&file_path).expect("inspect handle identity");
+    assert_eq!(ident.size_bytes, 16);
+    assert!(!ident.is_reparse_point);
+    assert_ne!(ident.file_index, 0);
+
+    let media = detect_media_kind(&file_path);
+    assert!(matches!(
+        media,
+        ShredMediaKind::Ssd
+            | ShredMediaKind::Hdd
+            | ShredMediaKind::Removable
+            | ShredMediaKind::Unknown
+    ));
+
+    let fixed = enumerate_fixed_drives();
+    assert_ne!(fixed, Vec::<std::path::PathBuf>::new());
+    let space = query_disk_space(dir.path()).expect("query disk space");
+    assert!(space.0 > 0);
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_clone = Arc::clone(&stop);
+    let watch_dir = dir.path().to_path_buf();
+    let seen_create = Arc::new(AtomicBool::new(false));
+    let seen_clone = Arc::clone(&seen_create);
+
+    let watcher = thread::spawn(move || {
+        let _ = run_directory_watcher(&watch_dir, &stop_clone, |batch| {
+            if batch
+                .events
+                .iter()
+                .any(|ev| ev.path.ends_with("watched.txt"))
+            {
+                seen_clone.store(true, Ordering::Relaxed);
+            }
+        });
+    });
+    thread::sleep(Duration::from_millis(200));
+    std::fs::write(dir.path().join("watched.txt"), b"event").expect("create watched file");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !seen_create.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+    }
+    stop.store(true, Ordering::Relaxed);
+    watcher.join().expect("watcher stops cleanly");
+    assert!(seen_create.load(Ordering::Relaxed));
+}
+
+#[test]
+fn network_and_system_adapters_return_real_windows_telemetry() {
+    assert_eq!(scoped_rule_name("TestApp"), "ShieldPlus - TestApp");
+    assert_eq!(
+        scoped_rule_name("ShieldPlus - TestApp"),
+        "ShieldPlus - TestApp"
+    );
+
+    let profiles = query_firewall_profiles();
+    assert_eq!(profiles.len(), 3);
+
+    let conns = list_active_connections(64);
+    assert_ne!(conns.len(), 0);
+
+    let (_on_battery, _fullscreen) = query_power_and_gaming_state();
+    let _privacy = read_camera_mic_telemetry();
+    let (os_ver, build, _apps) = read_os_and_installed_software();
+    assert_ne!(os_ver, "");
+    assert_ne!(build, "");
+
+    let mitigations = audit_exploit_mitigations();
+    assert!(mitigations.len() >= 5);
+
+    let _startup = list_startup_items();
+    let drivers = list_drivers(20);
+    assert_ne!(drivers.len(), 0);
+}
