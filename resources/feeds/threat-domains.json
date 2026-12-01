@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "domains": [
+    {
+      "domain": "malware-test.invalid",
+      "category": "malware",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Baseline Feed"
+    },
+    {
+      "domain": "dropper-payload.invalid",
+      "category": "malware",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Baseline Feed"
+    },
+    {
+      "domain": "c2-sinkhole.invalid",
+      "category": "malware",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Baseline Feed"
+    },
+    {
+      "domain": "phishing-test.invalid",
+      "category": "phishing",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Baseline Feed"
+    },
+    {
+      "domain": "credential-verify-test.invalid",
+      "category": "phishing",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Baseline Feed"
+    },
+    {
+      "domain": "tracker-telemetry.invalid",
+      "category": "tracker",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Privacy Tracker Feed"
+    },
+    {
+      "domain": "doubleclick.net",
+      "category": "tracker",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Privacy Tracker Feed"
+    },
+    {
+      "domain": "google-analytics.com",
+      "category": "tracker",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Privacy Tracker Feed"
+    },
+    {
+      "domain": "connect.facebook.net",
+      "category": "tracker",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Privacy Tracker Feed"
+    },
+    {
+      "domain": "scorecardresearch.com",
+      "category": "tracker",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Privacy Tracker Feed"
+    },
+    {
+      "domain": "bat.bing.com",
+      "category": "tracker",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Privacy Tracker Feed"
+    },
+    {
+      "domain": "adult-filter-test.invalid",
+      "category": "adult",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Parental Categories"
+    },
+    {
+      "domain": "gambling-filter-test.invalid",
+      "category": "gambling",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Parental Categories"
+    },
+    {
+      "domain": "bet365.com",
+      "category": "gambling",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Parental Categories"
+    },
+    {
+      "domain": "draftkings.com",
+      "category": "gambling",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Parental Categories"
+    },
+    {
+      "domain": "social-filter-test.invalid",
+      "category": "social",
+      "confidence": "confirmed",
+      "source": "ShieldPlus Local Parental Categories"
+    }
+  ]
+}

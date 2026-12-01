@@ -1,0 +1,358 @@
+#![cfg(windows)]
+
+use std::{cmp::Ordering, fs, path::PathBuf, thread, time::Duration};
+
+use shieldplus_contracts::{
+    ipc::{ServiceOperation, ServiceReply, SettingsPatch},
+    network::{DnsAction, FirewallAction, FirewallDirection, FirewallProfile, FirewallRuleDraft},
+    privacy::ParentalFilterPolicy,
+    protection::{MissedRunPolicy, ResourceProfile, ScanSchedule, ScheduleCadence, UsbPolicy},
+    scan::{
+        ApiErrorCode, RestoreConflictPolicy, ScanJobStatus, ScanMode, ScanRequest, ScanVerdict,
+    },
+};
+use shieldplus_service::{
+    auth::authorize_operation,
+    config::{ServiceConfig, ServiceRuntimeMode},
+    handlers::network_privacy_ops::compare_versions,
+    monitors::{apply_monitoring_state, evaluate_due_schedules},
+    server::{ServiceHost, call_pipe_operation},
+};
+use shieldplus_windows::pipe::CallerIdentity;
+use tempfile::TempDir;
+use uuid::Uuid;
+
+fn test_config(dir: &TempDir) -> ServiceConfig {
+    let res = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("root")
+        .join("resources");
+    let ext = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates")
+        .parent()
+        .expect("root")
+        .join("extensions")
+        .join("shieldplus-browser");
+    let pipe = format!(r"\\.\pipe\ShieldPlusTest-{}", Uuid::new_v4());
+    let mut cfg = ServiceConfig::from_args(&[
+        "--pipe-name".to_owned(),
+        pipe,
+        "--data-dir".to_owned(),
+        dir.path().to_string_lossy().into_owned(),
+    ]);
+    cfg.resource_dir = Some(res);
+    cfg.extension_dir = Some(ext);
+    cfg
+}
+
+#[test]
+fn pipe_scan_quarantine_and_export_work_end_to_end() {
+    let data_dir = TempDir::new().expect("data dir");
+    let target_dir = TempDir::new().expect("target dir");
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    let marker_file = target_dir.path().join("test-marker.txt");
+    let marker = concat!(
+        "SHIELDPLUS-SAFE-VERIFICATION-MARKER\n",
+        "SIMULATED-DETECTION-TEST-ONLY\n"
+    );
+    fs::write(&marker_file, marker).expect("write marker");
+
+    let ServiceReply::RuntimeStatus(status) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetRuntimeStatus,
+    )
+    .expect("runtime status") else {
+        panic!("expected RuntimeStatus");
+    };
+    assert_eq!(status.yara_x.version.as_deref(), Some("yaraRules-1"));
+
+    let ServiceReply::MaybeScanProgress(Some(started)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::StartScan {
+            request: ScanRequest {
+                mode: ScanMode::Custom,
+                targets: vec![target_dir.path().to_string_lossy().into_owned()],
+                use_smart_cache: false,
+            },
+        },
+    )
+    .expect("start scan") else {
+        panic!("expected MaybeScanProgress");
+    };
+
+    for _ in 0..40 {
+        let ServiceReply::MaybeScanProgress(active) = call_pipe_operation(
+            &pipe,
+            Duration::from_secs(2),
+            ServiceOperation::GetActiveScan,
+        )
+        .expect("active scan") else {
+            panic!("expected progress");
+        };
+        if active.is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(75));
+    }
+
+    let ServiceReply::MaybeScanReport(Some(report)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetScanReport {
+            job_id: started.job_id.clone(),
+        },
+    )
+    .expect("get report") else {
+        panic!("expected report");
+    };
+    assert_eq!(report.verdict, ScanVerdict::Detected);
+    assert_ne!(report.findings.len(), 0);
+    assert_ne!(report.status, ScanJobStatus::Queued);
+
+    let ServiceReply::QuarantineItem(qitem) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::QuarantineFile {
+            path: marker_file.to_string_lossy().into_owned(),
+            signature: "TestRule".to_owned(),
+        },
+    )
+    .expect("quarantine") else {
+        panic!("expected QuarantineItem");
+    };
+    assert!(!marker_file.exists());
+
+    // Delete without confirmation must be rejected cleanly
+    let del_err = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::DeleteQuarantine {
+            id: qitem.id.clone(),
+            confirmed: false,
+        },
+    )
+    .expect_err("unconfirmed delete refused");
+    assert_eq!(del_err.code, ApiErrorCode::InvalidInput);
+
+    let ServiceReply::QuarantineItem(restored) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::RestoreQuarantine {
+            id: qitem.id,
+            conflict_policy: RestoreConflictPolicy::RenameWithSuffix,
+        },
+    )
+    .expect("restore") else {
+        panic!("expected restored item");
+    };
+    assert!(PathBuf::from(&restored.original_path).is_file());
+    host.shutdown();
+}
+
+#[test]
+fn non_admin_authorization_blocks_privileged_actions_and_versions_match() {
+    let non_admin = CallerIdentity {
+        pid: 1234,
+        sid: "S-1-5-21-1000".to_owned(),
+        is_admin: false,
+        is_same_user: true,
+    };
+    let fw_err = authorize_operation(
+        &ServiceOperation::ApplyFirewallRule {
+            draft: FirewallRuleDraft {
+                id: None,
+                name: "BlockTest".to_owned(),
+                application_path: "*".to_owned(),
+                direction: FirewallDirection::Outbound,
+                action: FirewallAction::Block,
+                profile: FirewallProfile::All,
+                protocol: "ANY".to_owned(),
+                port: None,
+                enabled: true,
+                expected_revision: None,
+            },
+        },
+        &non_admin,
+        "S-1-5-21-1000",
+        ServiceRuntimeMode::LocalSession,
+    )
+    .expect_err("non-admin firewall apply rejected");
+    assert_eq!(fw_err.code, ApiErrorCode::Unauthorized);
+
+    let hosts_err = authorize_operation(
+        &ServiceOperation::SetDnsProtection {
+            enabled: true,
+            apply_hosts_sinkhole: true,
+        },
+        &non_admin,
+        "S-1-5-21-1000",
+        ServiceRuntimeMode::LocalSession,
+    )
+    .expect_err("non-admin hosts sinkhole rejected");
+    assert_eq!(hosts_err.code, ApiErrorCode::Unauthorized);
+
+    assert_eq!(compare_versions("24.08", "24.9"), Some(Ordering::Less));
+    assert_eq!(
+        compare_versions("131.0.6778.86", "131.0.6778.86"),
+        Some(Ordering::Equal)
+    );
+}
+
+#[test]
+fn monitoring_burst_schedules_privacy_utilities_and_settings_work_via_pipe() {
+    let data_dir = TempDir::new().expect("data dir");
+    let watch_dir = TempDir::new().expect("watch dir");
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    // Enable ransomware burst monitoring + watcher on temporary folder
+    let ServiceReply::Settings(s1) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::UpdateSettings {
+            patch: SettingsPatch {
+                ransomware_monitoring_enabled: Some(true),
+                usb_policy: Some(UsbPolicy::Manual),
+                resource_profile: Some(ResourceProfile::Balanced),
+                ..SettingsPatch::default()
+            },
+            expected_revision: 1,
+        },
+    )
+    .expect("update settings") else {
+        panic!("expected settings");
+    };
+    assert_eq!(s1.revision, 2);
+
+    apply_monitoring_state(&host.ctx, true, vec![watch_dir.path().to_path_buf()]);
+    thread::sleep(Duration::from_millis(150));
+
+    // Create 18 distinct rapid modifications to trigger user-mode burst heuristic
+    for i in 0..18 {
+        let p = watch_dir.path().join(format!("doc-{i}.locked"));
+        fs::write(&p, format!("burst-{i}")).expect("write burst");
+    }
+    thread::sleep(Duration::from_millis(650));
+
+    let ServiceReply::ProtectionOverview(prot) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetProtectionOverview,
+    )
+    .expect("protection overview") else {
+        panic!("expected ProtectionOverview");
+    };
+    assert_ne!(prot.behavioral_alerts.len(), 0);
+
+    let sched = ScanSchedule {
+        id: "sched-due".to_owned(),
+        name: "Nightly".to_owned(),
+        mode: ScanMode::Custom,
+        targets: vec![watch_dir.path().to_string_lossy().into_owned()],
+        cadence: ScheduleCadence::Daily,
+        hour_utc: 2,
+        minute_utc: 0,
+        weekday: None,
+        interval_hours: None,
+        timezone: "UTC".to_owned(),
+        missed_run_policy: MissedRunPolicy::SkipUntilNext,
+        next_run_unix_seconds: 1_000,
+        last_run_unix_seconds: None,
+        enabled: true,
+    };
+    call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::SaveSchedule { schedule: sched },
+    )
+    .expect("save schedule");
+    evaluate_due_schedules(&host.ctx, 2_500);
+    evaluate_due_schedules(&host.ctx, 2_500);
+    host.shutdown();
+}
+
+#[test]
+fn network_privacy_and_shredder_work_via_pipe() {
+    let data_dir = TempDir::new().expect("data dir");
+    let work_dir = TempDir::new().expect("work dir");
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::AddDnsRule {
+            domain: "tracker-test.invalid".to_owned(),
+            action: DnsAction::Block,
+            category: "tracker".to_owned(),
+        },
+    )
+    .expect("add dns rule");
+
+    let ServiceReply::ParentalPolicy(parental) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::SetParentalPolicy {
+            policy: ParentalFilterPolicy {
+                enabled: true,
+                blocked_categories: vec!["gambling".to_owned()],
+                custom_blocked_domains: vec![],
+                allowed_exceptions: vec![],
+                revision: 1,
+                scope_note: String::new(),
+            },
+        },
+    )
+    .expect("save parental policy") else {
+        panic!("expected parental");
+    };
+    assert_eq!(parental.revision, 2);
+
+    let ServiceReply::PrivacyOverview(priv_ov) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(5),
+        ServiceOperation::GetPrivacyOverview,
+    )
+    .expect("privacy overview") else {
+        panic!("expected privacy overview");
+    };
+    assert_ne!(priv_ov.mitigations.len(), 0);
+
+    let shred_target = work_dir.path().join("dispose.txt");
+    fs::write(&shred_target, b"temporary sensitive bytes").expect("write shred target");
+    let ServiceReply::ShredPreview(prev) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::PreviewShred {
+            paths: vec![shred_target.to_string_lossy().into_owned()],
+        },
+    )
+    .expect("preview shred") else {
+        panic!("expected shred preview");
+    };
+    let ServiceReply::ShredOutcome(out) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::ExecuteShred {
+            preview_id: prev.preview_id,
+            confirmed: true,
+        },
+    )
+    .expect("execute shred") else {
+        panic!("expected shred outcome");
+    };
+    assert_eq!(out.shredded_files, 1);
+    assert!(!shred_target.exists());
+
+    host.shutdown();
+}

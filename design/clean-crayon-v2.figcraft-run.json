@@ -1,0 +1,1947 @@
+[
+  {
+    "command": "file.new",
+    "params": {
+      "name": "ShieldPlus · Clean Crayon v2"
+    }
+  },
+  {
+    "command": "design.configure",
+    "params": {
+      "preset": "accessibility",
+      "grid": 4,
+      "radii": [
+        8,
+        10,
+        12,
+        16
+      ],
+      "brand": [
+        "#2359B0",
+        "#17663C",
+        "#87530C",
+        "#A62632"
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 0,
+      "y": 0,
+      "width": 1180,
+      "height": 760,
+      "name": "01 · Dashboard",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Dashboard",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#EDF2E8",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Healthy / Connected / Off / Not connected",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "Protection status banner, Quick/Full/Custom scan tiles, and 4 status summary rows.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 1320,
+      "y": 0,
+      "width": 1180,
+      "height": 760,
+      "name": "02 · Protection",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Protection",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "User-mode watch vs kernel gate",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "User-mode folder monitoring, USB drive policy, ransomware burst alerts, schedules, and power profile.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 2640,
+      "y": 0,
+      "width": 1180,
+      "height": 760,
+      "name": "03 · Scan",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Scan",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Dual-engine pipeline + Safe quarantine",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "Run scan, Quarantine, Exclusions, and signed Definition Updates with Pause/Resume/Cancel.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 3960,
+      "y": 0,
+      "width": 1180,
+      "height": 760,
+      "name": "04 · Firewall",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Firewall",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "INetFwPolicy2 + IP Helper + WebExtension",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "Windows Firewall profiles, ShieldPlus-scoped application rules, active connections, DNS & Web Guard.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 0,
+      "y": 840,
+      "width": 1180,
+      "height": 760,
+      "name": "05 · Privacy",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Privacy",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "CapabilityAccess + Uninstall + Advisories",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "Camera & Mic telemetry, CVE software version audit, Windows mitigations, and Web filtering.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 1320,
+      "y": 840,
+      "width": 1180,
+      "height": 760,
+      "name": "06 · Utilities",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Utilities",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Allowlisted preview + WUA + SetupAPI",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "Temp cleanup preview, Storage breakdown, Startup toggle, HDD/SSD Shredder, Windows Update & Drivers.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 2640,
+      "y": 840,
+      "width": 1180,
+      "height": 760,
+      "name": "07 · Activity",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Activity",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Correlated SQLite audit events",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "Category-filtered activity log, Scan report drill-down, redacted JSON export, and Notifications.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "node.create",
+    "params": {
+      "type": "frame",
+      "x": 3960,
+      "y": 840,
+      "width": 1180,
+      "height": 760,
+      "name": "08 · Settings",
+      "select": false,
+      "props": {
+        "fill": "#F7F5EF",
+        "stroke": "#D9DDE1",
+        "strokeWeight": 1,
+        "cornerRadius": 14,
+        "clip": true
+      },
+      "children": [
+        {
+          "type": "frame",
+          "x": 0,
+          "y": 0,
+          "width": 204,
+          "height": 760,
+          "name": "Sidebar",
+          "select": false,
+          "props": {
+            "fill": "#F2F0E9",
+            "stroke": "#E6E3DA",
+            "strokeWeight": 1,
+            "layout": "vertical",
+            "gap": 10,
+            "padding": 16
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "ShieldPlus",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 16,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "text",
+              "text": "Dashboard\nProtection\nScan\nFirewall\nPrivacy\nUtilities\nActivity\nSettings",
+              "width": 170,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 13,
+                "fontWeight": 500,
+                "fill": "#202B35"
+              },
+              "select": false
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "x": 204,
+          "y": 0,
+          "width": 976,
+          "height": 760,
+          "name": "MainCanvas",
+          "select": false,
+          "props": {
+            "fill": "#FFFFFF",
+            "layout": "vertical",
+            "gap": 18,
+            "padding": 26
+          },
+          "children": [
+            {
+              "type": "text",
+              "text": "Settings",
+              "width": 860,
+              "props": {
+                "fontFamily": "Segoe UI",
+                "fontSize": 24,
+                "fontWeight": 650,
+                "fill": "#202B35"
+              },
+              "select": false
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 120,
+              "name": "HeroBanner",
+              "select": false,
+              "props": {
+                "fill": "#F2F0E9",
+                "stroke": "#E6E3DA",
+                "strokeWeight": 1,
+                "cornerRadius": 12,
+                "layout": "vertical",
+                "gap": 8,
+                "padding": 20
+              },
+              "children": [
+                {
+                  "type": "text",
+                  "text": "Unprivileged IPC + Redacted paths",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 13,
+                    "fontWeight": 600,
+                    "fill": "#17663C"
+                  },
+                  "select": false
+                },
+                {
+                  "type": "text",
+                  "text": "System/Light/Dark theme, English/Bahasa Indonesia, Tray preferences, and Diagnostics.",
+                  "width": 840,
+                  "props": {
+                    "fontFamily": "Segoe UI",
+                    "fontSize": 14,
+                    "fontWeight": 400,
+                    "fill": "#52606C"
+                  },
+                  "select": false
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "width": 900,
+              "height": 92,
+              "name": "ActionRow",
+              "select": false,
+              "props": {
+                "layout": "horizontal",
+                "gap": 12,
+                "padding": 0
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Quick scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Quick scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Full scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Full scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "width": 292,
+                  "height": 82,
+                  "name": "Custom scan",
+                  "select": false,
+                  "props": {
+                    "fill": "#FFFFFF",
+                    "stroke": "#D9DDE1",
+                    "strokeWeight": 1,
+                    "cornerRadius": 10,
+                    "layout": "vertical",
+                    "gap": 6,
+                    "padding": 16
+                  },
+                  "children": [
+                    {
+                      "type": "text",
+                      "text": "Custom scan",
+                      "width": 250,
+                      "props": {
+                        "fontFamily": "Segoe UI",
+                        "fontSize": 14,
+                        "fontWeight": 600,
+                        "fill": "#202B35"
+                      },
+                      "select": false
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "command": "design.audit",
+    "params": {
+      "scope": "document",
+      "preset": "accessibility",
+      "minSeverity": "low"
+    }
+  }
+]

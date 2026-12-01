@@ -1,0 +1,221 @@
+use rusqlite::Connection;
+use shieldplus_contracts::{
+    ipc::SettingsPatch,
+    scan::{
+        EngineOutcome, ExclusionEntry, ExclusionKind, QuarantineItem, QuarantineState, ScanEngine,
+        ScanFinding, ScanJobStatus, ScanMode, ScanReport, ScanVerdict, UpdateChannel,
+        UpdateGeneration,
+    },
+};
+use shieldplus_storage::{SmartCacheRecord, Storage, StorageError};
+
+#[test]
+fn migrates_legacy_v1_database_without_losing_prior_scan_reports() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("legacy.sqlite3");
+    {
+        let conn = Connection::open(&db_path).expect("open v1 db");
+        conn.execute_batch(
+            "CREATE TABLE scan_job (
+                id TEXT PRIMARY KEY NOT NULL, mode TEXT NOT NULL, scope_json TEXT NOT NULL,
+                status TEXT NOT NULL, created_at INTEGER NOT NULL, started_at INTEGER NOT NULL,
+                ended_at INTEGER NOT NULL, generation TEXT, scanned INTEGER NOT NULL,
+                skipped INTEGER NOT NULL, detected INTEGER NOT NULL, errors INTEGER NOT NULL,
+                report_format_version INTEGER NOT NULL, report_json TEXT NOT NULL
+            );
+            CREATE TABLE scan_result (
+                id INTEGER PRIMARY KEY, job_id TEXT NOT NULL, file_identity TEXT, path TEXT,
+                sha256 TEXT, verdict TEXT NOT NULL, reason TEXT, coverage_json TEXT NOT NULL, timestamp INTEGER NOT NULL
+            );
+            CREATE TABLE detection (
+                id INTEGER PRIMARY KEY, result_id INTEGER NOT NULL, engine TEXT NOT NULL,
+                rule_id TEXT NOT NULL, severity TEXT, confidence REAL, action_state TEXT NOT NULL
+            );
+            INSERT INTO scan_job VALUES ('v1-job', 'quick', '[]', 'partial', 100, 100, 101, '1.5.3:28096', 3, 0, 0, 0, 1,
+                '{\"jobId\":\"v1-job\",\"status\":\"partial\",\"verdict\":\"unknown\",\"clamav\":\"clean\",\"yaraX\":\"unavailable\",\"engineVersion\":\"1.5.3\",\"signatureVersion\":28096,\"signatureBuiltAtUnixSeconds\":1764000000,\"targets\":[],\"scannedFiles\":3,\"skippedFiles\":0,\"detectedFiles\":0,\"errorFiles\":0,\"findings\":[],\"issues\":[]}'
+            );
+            PRAGMA user_version = 1;",
+        )
+        .expect("seed v1");
+    }
+
+    let store = Storage::open(&db_path).expect("migrate v1 to v2");
+    assert_eq!(store.schema_version().expect("schema version"), 2);
+    let loaded = store
+        .latest_scan_report()
+        .expect("read migrated report")
+        .expect("report exists");
+    assert_eq!(loaded.job_id, "v1-job");
+    assert_eq!(loaded.scanned_files, 3);
+}
+
+#[test]
+fn quarantine_journal_smart_cache_exclusions_and_settings_concurrency_work() {
+    let store = Storage::open_in_memory().expect("open memory store");
+    let report = ScanReport {
+        job_id: "job-1".to_owned(),
+        mode: ScanMode::Custom,
+        status: ScanJobStatus::Partial,
+        verdict: ScanVerdict::Detected,
+        clamav: EngineOutcome::Detected,
+        yara_x: EngineOutcome::Clean,
+        engine_version: Some("1.5.3".to_owned()),
+        signature_version: Some(28_096),
+        signature_built_at_unix_seconds: Some(1_764_000_000),
+        yara_generation: Some("1".to_owned()),
+        targets: vec![r"C:\fixture".to_owned()],
+        scanned_files: 5,
+        skipped_files: 0,
+        detected_files: 1,
+        error_files: 0,
+        cached_files: 0,
+        started_at_unix_seconds: 1_764_000_000,
+        ended_at_unix_seconds: 1_764_000_005,
+        findings: vec![ScanFinding {
+            engine: ScanEngine::ClamAv,
+            path: r"C:\fixture\eicar.txt".to_owned(),
+            signature: "Win.Test.EICAR".to_owned(),
+            sha256: Some("abc123".to_owned()),
+        }],
+        issues: Vec::new(),
+    };
+    store
+        .save_scan_report(&report, 1_764_000_000)
+        .expect("save report");
+
+    let item = QuarantineItem {
+        id: "q-1".to_owned(),
+        vault_id: "vault-1".to_owned(),
+        original_path: r"C:\fixture\eicar.txt".to_owned(),
+        sha256: "abc123".to_owned(),
+        size_bytes: 68,
+        engine: ScanEngine::ClamAv,
+        signature: "Win.Test.EICAR".to_owned(),
+        state: QuarantineState::Pending,
+        created_at_unix_seconds: 1_764_000_010,
+        restored_at_unix_seconds: None,
+    };
+    let jid = store
+        .begin_quarantine_pending(&item)
+        .expect("begin journal");
+    assert_eq!(
+        store.pending_quarantine_journals().expect("pending").len(),
+        1
+    );
+    store
+        .commit_quarantine_isolated("q-1", &jid)
+        .expect("commit journal");
+    assert_eq!(
+        store
+            .pending_quarantine_journals()
+            .expect("no pending")
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn smart_cache_and_exclusions_optimistic_concurrency_work() {
+    let store = Storage::open_in_memory().expect("open memory store");
+
+    store
+        .upsert_smart_cache(&SmartCacheRecord {
+            file_identity: "1:99".to_owned(),
+            volume_serial: 1,
+            file_index: 99,
+            size_bytes: 100,
+            modified_unix_seconds: 500,
+            sha256: "deadbeef".to_owned(),
+            generation_key: "gen-1".to_owned(),
+            verdict: ScanVerdict::Clean,
+        })
+        .expect("cache insert");
+    assert_eq!(
+        store
+            .lookup_smart_cache("1:99", 100, 500, "deadbeef", "gen-1")
+            .expect("lookup"),
+        Some(ScanVerdict::Clean)
+    );
+    assert_eq!(
+        store
+            .lookup_smart_cache("1:99", 100, 500, "deadbeef", "gen-2")
+            .expect("invalidated on gen change"),
+        None
+    );
+
+    let next_rev = store
+        .add_exclusion(
+            &ExclusionEntry {
+                id: "ex-1".to_owned(),
+                kind: ExclusionKind::Path,
+                value: r"C:\fixture\safe.txt".to_owned(),
+                reason: "Verified test fixture".to_owned(),
+                actor: "admin".to_owned(),
+                revision: 1,
+                created_at_unix_seconds: 1_764_000_020,
+            },
+            1,
+        )
+        .expect("add exclusion");
+    assert_eq!(next_rev, 2);
+    assert!(matches!(
+        store.remove_exclusion("ex-1", 1),
+        Err(StorageError::RevisionConflict)
+    ));
+    // Smart cache invalidated when exclusion changed
+    assert_eq!(
+        store
+            .lookup_smart_cache("1:99", 100, 500, "deadbeef", "gen-1")
+            .expect("cache invalidated"),
+        None
+    );
+}
+
+#[test]
+fn generation_rollback_and_settings_concurrency_work() {
+    let store = Storage::open_in_memory().expect("open memory store");
+    store
+        .activate_generation(&UpdateGeneration {
+            id: "yara-1".to_owned(),
+            channel: UpdateChannel::YaraRules,
+            version: "1.0.0".to_owned(),
+            signature_version: Some(1),
+            source: "bundled".to_owned(),
+            manifest_hash: "h1".to_owned(),
+            verified_at_unix_seconds: 100,
+            active: true,
+        })
+        .expect("gen 1");
+    store
+        .activate_generation(&UpdateGeneration {
+            id: "yara-2".to_owned(),
+            channel: UpdateChannel::YaraRules,
+            version: "1.0.1".to_owned(),
+            signature_version: Some(2),
+            source: "offline".to_owned(),
+            manifest_hash: "h2".to_owned(),
+            verified_at_unix_seconds: 200,
+            active: true,
+        })
+        .expect("gen 2");
+    let rolled = store
+        .rollback_generation(UpdateChannel::YaraRules)
+        .expect("rollback");
+    assert_eq!(rolled.id, "yara-1");
+
+    // Settings optimistic concurrency
+    let updated = store
+        .update_settings(
+            &SettingsPatch {
+                theme: Some("dark".to_owned()),
+                ..SettingsPatch::default()
+            },
+            1,
+        )
+        .expect("update settings");
+    assert_eq!(updated.revision, 2);
+    assert!(matches!(
+        store.update_settings(&SettingsPatch::default(), 1),
+        Err(StorageError::RevisionConflict)
+    ));
+}

@@ -1,0 +1,29 @@
+ShieldPlus Installed Release Binary Runtime Smoke & Resource Measurement
+Service executable: C:\Users\<USER>\AppData\Local\ShieldPlus\shieldplus-service.exe
+Desktop executable: C:\Users\<USER>\AppData\Local\ShieldPlus\shieldplus-desktop.exe
+Service startup + first IPC latency: 138.4 ms
+Service RSS idle: 22.16 MB
+Service RSS post-scan/audit: 24.37 MB
+Desktop main process alive at 9178.8 ms, RSS samples (MB): [43.53, 43.57, 43.57, 43.57, 43.57, 43.64, 43.64, 43.64, 43.64, 43.64]
+Desktop process tree working set breakdown:
+shieldplus-desktop.exe(30656): 43.64 MB
+msedgewebview2.exe(29040): 121.86 MB
+msedgewebview2.exe(24020): 9.87 MB
+msedgewebview2.exe(35964): 72.01 MB
+msedgewebview2.exe(37436): 37.41 MB
+msedgewebview2.exe(53528): 20.11 MB
+msedgewebview2.exe(45812): 63.22 MB
+TREE_TOTAL_MB=368.13
+getRuntimeStatus response: {"protocolVersion": 1, "requestId": "319155cf-4bb4-4306-9c35-59d0029d1793", "result": {"Ok": {"runtimeStatus": {"protection": {"state": "disabled", "reason": "Monitoring is off or scan engines are incomplete."}, "clamav": {"state": "unavailable", "version": null, "signatureVersion": null, "builtAtUnixSeconds": null, "reason": "ClamAV engine or signature database is not installed."}, "yaraX": {"state": "available", "version": "yaraRules-1", "signatureVersion": null, "builtAtUnixSeconds": null, "reason": "Compiled active YARA-X ruleset loaded."}, "windowsService": {"state": "available", "version": "isolatedTest", "signatureVersion": null, "builtAtUnixSeconds": null, "reason": "Isolated ShieldPlus test service running."}, "serviceConnection": "localSession", "monitoringActive": false, "usbProtectionReady": true, "firewallActive": true, "resourceProfile": "gaming"}}}}
+startScan response: {"protocolVersion": 1, "requestId": "8085f2b6-ad76-4e3a-ade5-4492fcfb5a5e", "result": {"Ok": {"maybeScanProgress": {"jobId": "scan-66ce2d1c-2b31-44ed-9498-57b769315a81", "status": "queued", "mode": "custom", "currentPath": null, "scannedFiles": 0, "skippedFiles": 0, "detectedFiles": 0, "errorFiles": 0, "cachedFiles": 0, "totalFiles": null}}}}
+getScanReport response: {"protocolVersion": 1, "requestId": "ac4ab522-989e-43bb-ad2b-38e248b71963", "result": {"Ok": {"maybeScanReport": {"jobId": "scan-66ce2d1c-2b31-44ed-9498-57b769315a81", "mode": "custom", "status": "partial", "verdict": "detected", "clamav": "unavailable", "yaraX": "detected", "engineVersion": null, "signatureVersion": null, "signatureBuiltAtUnixSeconds": null, "yaraGeneration": "yaraRules-1", "targets": ["C:\\Users\\<USER>\\AppData\\Local\\Temp\\shieldplus-smoke-a00e4yuf\\scan-target"], "scannedFiles": 1, "skippedFiles": 0, "detectedFiles": 1, "errorFiles": 0, "cachedFiles": 0, "startedAtUnixSeconds": 1796104195, "endedAtUnixSeconds": 1796104195, "findings": [{"engine": "yaraX", "path": "C:\\Users\\<USER>\\AppData\\Local\\Temp\\shieldplus-smoke-a00e4yuf\\scan-target\\smoke-marker.txt", "signature": "ShieldPlus_Eicar_Heuristic_Test_Pattern", "sha256": "a18bfcdc80cffbc38fb48906066cde70aedf12ee3474a9a6226425d19e32d0b0"}], "issues": [{"kind": "error", "path": null, "reason": "ClamAV engine or signature database is not available on this host."}]}}}}
+getPrivacyOverview summary: {"mediaAuditCounts": {"cameraApps": 41, "microphoneApps": 87}, "vulnerabilitySummary": {"osVersion": "Windows 10 Pro 26H2", "osBuild": "26300", "feedVersion": "2026.12.01-1", "scannedApps": 563, "findingsCount": 6, "advisoryIds": ["CVE-2024-45142", "CVE-2023-40031", "CVE-2024-31497", "CVE-2024-46461", "CVE-2024-46461", "CVE-2023-38831"]}, "mitigations": [{"name": "UEFI Secure Boot", "state": "enabled"}, {"name": "Memory Integrity (HVCI)", "state": "enabled"}, {"name": "Microsoft Defender", "state": "enabled"}, {"name": "Data Execution Prevention (DEP)", "state": "enabled"}, {"name": "Address Space Layout Randomization (ASLR)", "state": "enabled"}, {"name": "Control Flow Guard (CFG)", "state": "unknown"}]}
+previewCleanup summary: {"previewId": "prev-clean-8f39c66f-38a7-42a1-93c2-c940828a91a2", "totalBytes": 2299740352, "skippedCount": 6, "candidateCount": 2}
+
+Live Windows Host Adapter Read-Only Verification (target/release/shieldplus-service.exe):
+getProtectionOverview: monitoring={10 keys} usbPolicy=ask devices=[1 items] schedules=[0 items] resourceProfile=gaming onBattery=False fullscreenDetected=True behavioralMonitoringEnabled=False behavioralAlerts=[0 items] onAccess={4 keys}
+getNetworkOverview: profiles=[3 items] rules=[0 items] connections=[128 items] dns={8 keys} browserExtension={6 keys}
+listStartupItems: count=14 sample=['id', 'name', 'command', 'publisher', 'location', 'enabled', 'reversible']
+analyzeStorage(apps/): rootPath=C:\Users\<USER> totalBytes=508851908608 freeBytes=157424717824 measuredBytes=1641774122 topEntries=[16 items] boundedNote=Top-level directory sampling is bounded per folder without locking or modifying user files.
+listDrivers: count=128 sample={'deviceName': 'Audio Endpoint', 'manufacturer': 'Microsoft', 'provider': 'Microsoft', 'driverVersion': '10.0.26100.1', 'driverDate': '3-31-2024', 'infName': 'audioendpoint.inf', 'signed': None}
+checkWindowsUpdates: source=Windows Update Agent (COM) rebootPending=False updatesCount=2 error=None

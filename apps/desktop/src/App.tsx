@@ -1,20 +1,47 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
-import { cancelScan, getLastScan, getRuntimeStatus, readableApiError, startQuickScan, type RuntimeStatus, type ScanProgress, type ScanReport } from './api';
-import { ActivityHistoryPage } from './ActivityHistoryPage';
-import { engineStateLabel, ScanReportView, scanStatusLabel } from './ScanReportView';
-import { routeFromHash, screenById, screens, type ScreenId } from './screens';
+import {
+  getLastScan,
+  getRuntimeStatus,
+  listNotifications,
+  readableApiError,
+  startLocalSession,
+  startScan,
+  takePendingScanTarget,
+  type NotificationItem,
+  type RuntimeStatus,
+  type ScanMode,
+  type ScanProgress,
+  type ScanReport,
+} from './api';
+import { BellIcon, BrandCrayonMark, NavIcon } from './components/Icons';
+import { PRIMARY_NAV, resolveRouteFromHash, routeToHash, type NavId } from './screens';
+import { ActivityView } from './views/ActivityView';
+import { DashboardView } from './views/DashboardView';
+import { FirewallView } from './views/FirewallView';
+import { PrivacyView } from './views/PrivacyView';
+import { ProtectionView } from './views/ProtectionView';
+import { ScanView } from './views/ScanView';
+import { SettingsView, type ThemeChoice } from './views/SettingsView';
+import { UtilitiesView } from './views/UtilitiesView';
 
-type ThemeChoice = 'system' | 'light' | 'dark';
-
-const themeKey = 'shieldplus-theme';
+const THEME_STORAGE_KEY = 'shieldplus-theme';
+const LANG_STORAGE_KEY = 'shieldplus-language';
 
 function readTheme(): ThemeChoice {
   try {
-    const saved = localStorage.getItem(themeKey);
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
     return saved === 'light' || saved === 'dark' ? saved : 'system';
   } catch {
     return 'system';
+  }
+}
+
+function readLanguage(): 'en' | 'id' {
+  try {
+    return localStorage.getItem(LANG_STORAGE_KEY) === 'id' ? 'id' : 'en';
+  } catch {
+    return 'en';
   }
 }
 
@@ -25,412 +52,311 @@ function resolvedTheme(choice: ThemeChoice): 'light' | 'dark' {
 }
 
 export function App() {
-  const [active, setActive] = useState<ScreenId>(() => routeFromHash(window.location.hash));
+  const [route, setRoute] = useState(() => resolveRouteFromHash(window.location.hash));
   const [theme, setTheme] = useState<ThemeChoice>(readTheme);
-  const [nativeStatus, setNativeStatus] = useState<RuntimeStatus | null>(null);
+  const [language, setLanguage] = useState<'en' | 'id'>(readLanguage);
+
+  const isDesktopRuntime = isTauri();
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [lastScan, setLastScan] = useState<ScanReport | null>(null);
-  const [lastScanError, setLastScanError] = useState<string | null>(null);
+  const [activeReport, setActiveReport] = useState<ScanReport | null>(null);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
-  const [scanReport, setScanReport] = useState<ScanReport | null>(null);
   const [scanPending, setScanPending] = useState(false);
-  const [cancelPending, setCancelPending] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
-  const [bridgeState, setBridgeState] = useState<'checking' | 'connected' | 'browser' | 'disconnected'>(() => isTauri() ? 'checking' : 'browser');
-  const activeScreen = screenById.get(active) ?? screenById.get('dashboard')!;
-  const groups = useMemo(() => [...new Set(screens.map(({ group }) => group))], []);
+  const [startingService, setStartingService] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [pendingTarget, setPendingTarget] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+
+  const connected =
+    isDesktopRuntime &&
+    runtimeStatus !== null &&
+    (runtimeStatus.serviceConnection === 'scmRunning' ||
+      runtimeStatus.serviceConnection === 'localSession');
+
+  const navigate = useCallback((nav: NavId, tab?: string) => {
+    window.location.hash = routeToHash(nav, tab);
+    setRoute({ nav, tab });
+  }, []);
+
+  const refreshBackend = useCallback(async () => {
+    if (!isDesktopRuntime) return;
+    try {
+      const status = await getRuntimeStatus();
+      setRuntimeStatus(status);
+      if (
+        status.serviceConnection === 'scmRunning' ||
+        status.serviceConnection === 'localSession'
+      ) {
+        const [last, ntfs] = await Promise.all([
+          getLastScan().catch(() => null),
+          listNotifications().catch(() => []),
+        ]);
+        setLastScan(last);
+        setNotifications(ntfs);
+      }
+    } catch (reason) {
+      setGlobalError(readableApiError(reason, 'Unable to reach desktop service status.'));
+    }
+  }, [isDesktopRuntime]);
 
   useEffect(() => {
-    const syncRoute = () => setActive(routeFromHash(window.location.hash));
-    if (!window.location.hash) window.location.hash = '/dashboard';
-    window.addEventListener('hashchange', syncRoute);
-    syncRoute();
-    return () => window.removeEventListener('hashchange', syncRoute);
+    const sync = () => setRoute(resolveRouteFromHash(window.location.hash));
+    if (!window.location.hash) window.location.hash = '#/dashboard';
+    window.addEventListener('hashchange', sync);
+    sync();
+    return () => window.removeEventListener('hashchange', sync);
   }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = resolvedTheme(theme);
     try {
-      localStorage.setItem(themeKey, theme);
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
-      // Theme still applies for this session when browser storage is unavailable.
+      // Safe fallback when storage is disabled.
     }
   }, [theme]);
 
   useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    getRuntimeStatus()
+    try {
+      localStorage.setItem(LANG_STORAGE_KEY, language);
+    } catch {
+      // Safe fallback when storage is disabled.
+    }
+  }, [language]);
+
+  useEffect(() => {
+    if (!isDesktopRuntime) return;
+    let cancelled = false;
+    void getRuntimeStatus()
       .then((status) => {
-        if (!active) return;
-        setNativeStatus(status);
-        setBridgeState('connected');
-      })
-      .catch(() => { if (active) setBridgeState('disconnected'); });
-    getLastScan()
-      .then((report) => {
-        if (!active) return;
-        setLastScan(report);
-        setLastScanError(null);
+        if (cancelled) return;
+        setRuntimeStatus(status);
+        if (
+          status.serviceConnection === 'scmRunning' ||
+          status.serviceConnection === 'localSession'
+        ) {
+          void getLastScan().then((last) => { if (!cancelled) setLastScan(last); }).catch(() => {});
+          void listNotifications().then((ntfs) => { if (!cancelled) setNotifications(ntfs); }).catch(() => {});
+        }
       })
       .catch((reason: unknown) => {
-        if (active) setLastScanError(readableApiError(reason, 'Saved scan history is unavailable.'));
+        if (!cancelled) setGlobalError(readableApiError(reason, 'Unable to reach desktop service status.'));
       });
-    return () => { active = false; };
-  }, []);
+    void takePendingScanTarget().then((target) => {
+      if (!cancelled && target) {
+        setPendingTarget(target);
+        navigate('scan', 'run');
+      }
+    });
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/event').then(({ listen }) => {
+      void listen<string>('shieldplus://navigate', (event) => {
+        const target = event.payload.replace(/^\//, '');
+        if (target === 'scan') navigate('scan', 'run');
+        else navigate('dashboard');
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      });
+    });
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
+  }, [isDesktopRuntime, navigate]);
 
-  const runQuickScan = useCallback(async () => {
-    setScanPending(true);
-    setScanError(null);
-    setScanReport(null);
-    setScanProgress(null);
+  const handleStartLocalService = async () => {
+    setStartingService(true);
+    setGlobalError(null);
     try {
-      const report = await startQuickScan(setScanProgress);
-      setScanReport(report);
+      const status = await startLocalSession();
+      setRuntimeStatus(status);
+      await refreshBackend();
+    } catch (reason) {
+      setGlobalError(readableApiError(reason, 'Unable to start local protection service.'));
+    } finally {
+      setStartingService(false);
+    }
+  };
+
+  const handleRunScan = async (mode: ScanMode, targets: string[], useSmartCache: boolean) => {
+    setScanPending(true);
+    setGlobalError(null);
+    setActiveReport(null);
+    setScanProgress(null);
+    navigate('scan', 'run');
+    try {
+      const report = await startScan({ mode, targets, useSmartCache }, setScanProgress);
+      setActiveReport(report);
       setLastScan(report);
-      setLastScanError(null);
       setScanProgress({
         jobId: report.jobId,
         status: report.status,
+        mode: report.mode,
         currentPath: null,
         scannedFiles: report.scannedFiles,
         skippedFiles: report.skippedFiles,
         detectedFiles: report.detectedFiles,
         errorFiles: report.errorFiles,
+        cachedFiles: report.cachedFiles,
       });
-    } catch (error) {
-      setScanProgress(null);
-      setScanError(readableApiError(error, 'The scan could not start. Check the engine status, then try again.'));
+      await refreshBackend();
+    } catch (reason) {
+      setGlobalError(readableApiError(reason, 'Scan failed to complete.'));
     } finally {
       setScanPending(false);
-      setCancelPending(false);
     }
-  }, []);
+  };
 
-  const stopQuickScan = useCallback(async () => {
-    if (!scanProgress?.jobId) return;
-    setCancelPending(true);
-    setScanError(null);
-    try {
-      await cancelScan(scanProgress.jobId);
-    } catch (error) {
-      setScanError(readableApiError(error, 'The scan could not be cancelled. Check whether it has already finished.'));
-      setCancelPending(false);
-    }
-  }, [scanProgress]);
+  const activeNavItem = PRIMARY_NAV.find((item) => item.id === route.nav) ?? PRIMARY_NAV[0];
+  const pageTitle = language === 'id' ? activeNavItem.labelId : activeNavItem.label;
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const footerRight = !isDesktopRuntime
+    ? (language === 'id' ? 'Pratinjau peramban' : 'Browser preview')
+    : connected
+      ? (language === 'id' ? 'Layanan lokal terhubung' : 'Protection service connected')
+      : (language === 'id' ? 'Layanan belum terhubung' : 'Service not connected');
 
   return (
     <div className="app-shell">
-      <aside className="sidebar" aria-label="Application navigation">
-        <a className="brand" href="#/dashboard" aria-label="ShieldPlus overview">
-          <img src="/shield-doodle.svg" alt="" width="40" height="44" />
-          <span><strong>ShieldPlus</strong><small>Local-first security</small></span>
-        </a>
-        <nav className="desktop-nav" aria-label="Primary">
-          {groups.map((group) => (
-            <section className="nav-group" key={group} aria-label={group}>
-              <h2>{group}</h2>
-              {screens.filter((screen) => screen.group === group).map((screen) => (
-                <a key={screen.id} href={`#/${screen.id}`} aria-current={active === screen.id ? 'page' : undefined}>
-                  {screen.title}
-                </a>
-              ))}
-            </section>
-          ))}
+      <header className="topbar">
+        <div className="brand-lockup">
+          <BrandCrayonMark size={22} />
+          <span>ShieldPlus</span>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <nav className="sidebar" aria-label="Primary navigation">
+          {PRIMARY_NAV.map((item) => {
+            const isActive = item.id === route.nav;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`nav-item${isActive ? ' active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => navigate(item.id)}
+              >
+                <NavIcon id={item.id} size={17} />
+                <span>{language === 'id' ? item.labelId : item.label}</span>
+              </button>
+            );
+          })}
         </nav>
-        <p className="sidebar-note"><span className="dot" aria-hidden="true" /> Local scan foundation</p>
-      </aside>
 
-      <main className="main-shell">
-        <header className="topbar">
-          <div className="mobile-navigation">
-            <label className="sr-only" htmlFor="screen-picker">Go to screen</label>
-            <select id="screen-picker" value={active} onChange={(event) => { window.location.hash = `/${event.target.value}`; }}>
-              {screens.map((screen) => <option key={screen.id} value={screen.id}>{screen.group} · {screen.title}</option>)}
-            </select>
-          </div>
-          <div className="crumbs" aria-label="Breadcrumb"><span>ShieldPlus</span><span aria-hidden="true">/</span><strong>{activeScreen.title}</strong></div>
-          <span className={`bridge-indicator ${bridgeState}`} aria-live="polite">
-            {bridgeState === 'connected' ? 'Native backend connected' : bridgeState === 'browser' ? 'Browser preview' : bridgeState === 'disconnected' ? 'Backend disconnected' : 'Checking shell'}
-          </span>
-        </header>
-
-        <div className="page-content" key={active}>
-          <div className="page-heading">
-            <p className="section-label">{activeScreen.group}</p>
-            <h1>{activeScreen.title}</h1>
-            <p className="lede">{activeScreen.summary}</p>
-          </div>
-
-          {active === 'dashboard' ? (
-            <Dashboard status={nativeStatus} bridgeState={bridgeState} />
-          ) : active === 'quick-scan' ? (
-            <QuickScanPage
-              bridgeState={bridgeState}
-              status={nativeStatus}
-              progress={scanProgress}
-              report={scanReport ?? lastScan}
-              lastScanError={lastScanError}
-              isCurrentReport={scanReport !== null}
-              pending={scanPending}
-              cancelPending={cancelPending}
-              error={scanError}
-              onStart={runQuickScan}
-              onCancel={stopQuickScan}
-            />
-          ) : active === 'scan-progress' ? (
-            <ScanProgressPage progress={scanProgress} pending={scanPending} cancelPending={cancelPending} error={scanError} onCancel={stopQuickScan} />
-          ) : active === 'scan-results' ? (
-            scanReport || lastScan ? <ScanReportView report={scanReport ?? lastScan!} isCurrent={scanReport !== null} /> : (
-              lastScanError ? <section className="request-error" role="alert"><strong>Saved scan history is unavailable</strong><p>{lastScanError}</p><a className="text-link" href="#/activity">Open Activity History</a></section> :
-              <section className="empty-panel" aria-labelledby="results-empty-title">
-                <h2 id="results-empty-title">No saved scan result yet</h2>
-                <p>Completed Quick Scan reports are stored in this app's local data folder. Start a scan after the native backend confirms that ClamAV is usable.</p>
-                <a className="button-primary" href="#/quick-scan">Open Quick Scan</a>
-              </section>
-            )
-          ) : active === 'settings' ? (
-            <Settings theme={theme} onThemeChange={setTheme} />
-          ) : active === 'activity' ? (
-            <ActivityHistoryPage />
-          ) : (
-            <CapabilityPage screen={activeScreen} />
-          )}
-
-          <footer className="page-footer">
-            <span>ShieldPlus Sprint 1 · local scan foundation</span>
-            <span>Quick Scan reports are stored locally. Background scanning and verified YARA-X rules are unavailable.</span>
-          </footer>
-        </div>
-      </main>
-    </div>
-  );
-}
-function Dashboard({ status, bridgeState }: { status: RuntimeStatus | null; bridgeState: 'checking' | 'connected' | 'browser' | 'disconnected' }) {
-  const protection = status?.protection;
-  const clamav = status?.clamav;
-  const service = status?.windowsService;
-  return (
-    <div className="dashboard-stack">
-      <section className="status-panel" aria-labelledby="protection-state-title">
-        <div className="status-copy">
-          <span className="state-chip unknown"><span className="state-mark" aria-hidden="true">?</span>Protection · {engineStateLabel(protection?.state ?? 'unknown')}</span>
-          <h2 id="protection-state-title">Complete protection is unavailable</h2>
-          <p>{protection?.reason ?? (bridgeState === 'connected' ? 'Backend status is being loaded.' : 'No native security status is available in this browser preview.')}</p>
-          <p className="source-line">Source: {bridgeState === 'connected' ? 'local Rust backend' : bridgeState === 'disconnected' ? 'native backend connection failed' : 'browser preview'} · Microsoft Defender is not inspected or changed</p>
-        </div>
-        <img className="status-illustration" src="/shield-doodle.svg" alt="" width="112" height="124" />
-      </section>
-
-      <section className="fact-row" aria-label="Foundation status">
-        <article className="fact-card">
-            <span className="fact-label">ClamAV engine</span>
-            <strong>{clamav ? engineStateLabel(clamav.state) : 'Status unavailable'}</strong>
-            <p>{clamav?.reason ?? 'Connect the native desktop shell to read engine status.'}{clamav?.version ? ` Engine ${clamav.version}.` : ''}</p>
-        </article>
-        <article className="fact-card">
-          <span className="fact-label">Windows service</span>
-            <strong>{service ? engineStateLabel(service.state) : 'Status unavailable'}</strong>
-            <p>{service?.reason ?? 'Connect the native desktop shell to read service status.'}</p>
-        </article>
-        <article className="fact-card">
-          <span className="fact-label">Microsoft Defender</span>
-          <strong>Not inspected or changed</strong>
-          <p>ShieldPlus does not query or alter Windows Security settings.</p>
-        </article>
-      </section>
-
-      <section className="action-section" aria-labelledby="next-actions-title">
-        <div className="section-heading-row">
-          <div><p className="section-label">Continue</p><h2 id="next-actions-title">Explore the foundation</h2></div>
-          <span className="demo-tag">Local backend slice</span>
-        </div>
-        <div className="action-row">
-          <a className="action-card" href="#/quick-scan"><strong>Open Quick Scan</strong><span>ClamAV runs only when its native engine is configured.</span></a>
-          <a className="action-card" href="#/protection"><strong>Review protection status</strong><span>See the current coverage and background scanning status.</span></a>
-          <a className="action-card" href="#/settings"><strong>Set appearance</strong><span>Theme preference is saved locally in this app.</span></a>
-        </div>
-      </section>
-    </div>
-  );
-}
-function CapabilityPage({ screen }: { screen: (typeof screens)[number] }) {
-  return (
-    <div className="content-stack">
-      <section className="notice-panel" aria-labelledby="capability-state-title">
-        <span className={`state-chip ${screen.state === 'Unknown' ? 'unknown' : screen.state === 'Empty' ? 'empty' : 'planned'}`}>
-          <span className="state-mark" aria-hidden="true">{screen.state === 'Empty' ? '—' : '·'}</span>{screen.state}
-        </span>
-        <h2 id="capability-state-title">{screen.title}</h2>
-        <p>{screen.detail}</p>
-        <p className="source-line">Source: local capability status · not connected to a production service</p>
-      </section>
-
-      {screen.id === 'full-scan' || screen.id === 'custom-scan' ? (
-        <section className="detail-panel" aria-labelledby="scan-scope-title">
-          <div><p className="section-label">Intended journey</p><h2 id="scan-scope-title">Review before any scan</h2></div>
-          <ul className="plain-list">
-            <li>Scope and excluded locations would be listed first.</li>
-            <li>Coverage and engine availability would be confirmed.</li>
-            <li>Cancel and access-denied outcomes would remain visible.</li>
-          </ul>
-          <p className="inline-warning">This scan mode is not implemented in the current backend slice.</p>
-          <a className="button-primary" href="#/scan-progress">Open progress design</a>
-        </section>
-      ) : null}
-
-      {screen.id === 'quarantine' || screen.id === 'activity' || screen.id === 'notifications' ? (
-        <section className="empty-panel" aria-labelledby="empty-title">
-          <div className="empty-mark" aria-hidden="true">—</div>
-          <h2 id="empty-title">Nothing to show yet</h2>
-          <p>No security records are connected to this shell. No files or system settings were changed.</p>
-        </section>
-      ) : null}
-
-      {screen.id === 'welcome' ? (
-        <section className="detail-panel">
-          <p className="inline-warning">ShieldPlus is a design and engineering foundation. No protection is active.</p>
-          <a className="button-primary" href="#/dashboard">Continue to overview</a>
-        </section>
-      ) : null}
-
-      {!['quick-scan', 'full-scan', 'custom-scan', 'scan-progress', 'scan-results', 'quarantine', 'activity', 'notifications', 'welcome'].includes(screen.id) ? (
-        <section className="detail-panel">
-          <p className="section-label">Capability boundary</p>
-          <p>Nothing is being monitored, blocked, updated, deleted, or sent to a network service from this screen.</p>
-          <a className="text-link" href="#/dashboard">Return to verified foundation status</a>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-function Settings({ theme, onThemeChange }: { theme: ThemeChoice; onThemeChange: (choice: ThemeChoice) => void }) {
-  return (
-    <div className="content-stack">
-      <section className="detail-panel" aria-labelledby="appearance-title">
-        <div><p className="section-label">Appearance</p><h2 id="appearance-title">Choose a theme</h2></div>
-        <p>Saved on this device by the desktop shell. No account or sync is used.</p>
-        <label className="field-label" htmlFor="theme-choice">Application theme</label>
-        <select className="theme-select" id="theme-choice" value={theme} onChange={(event) => onThemeChange(event.target.value as ThemeChoice)}>
-          <option value="system">Use system setting</option>
-          <option value="light">Light</option>
-          <option value="dark">Dark</option>
-        </select>
-      </section>
-      <section className="notice-panel compact">
-        <span className="state-chip planned">Other settings · Not implemented</span>
-        <p>Protection, update, network, and notification preferences are not connected to the local backend.</p>
-      </section>
-    </div>
-  );
-}
-
-function QuickScanPage({
-  bridgeState, status, progress, report, lastScanError, isCurrentReport, pending, cancelPending, error, onStart, onCancel,
-}: {
-  bridgeState: 'checking' | 'connected' | 'browser' | 'disconnected';
-  status: RuntimeStatus | null;
-  progress: ScanProgress | null;
-  report: ScanReport | null;
-  lastScanError: string | null;
-  isCurrentReport: boolean;
-  pending: boolean;
-  cancelPending: boolean;
-  error: string | null;
-  onStart: () => void;
-  onCancel: () => void;
-}) {
-  const clamav = status?.clamav;
-  const canStart = bridgeState === 'connected' && (clamav?.state === 'available' || clamav?.state === 'stale') && !pending;
-  const fallback = bridgeState === 'browser'
-    ? 'Open ShieldPlus in its native desktop window to scan local files.'
-    : bridgeState === 'disconnected'
-      ? 'Reconnect the desktop shell, then retry the scan.'
-      : bridgeState === 'checking'
-        ? 'Waiting for the native backend status.'
-        : clamav?.reason ?? 'ClamAV is not available in this installation.';
-
-  return (
-    <div className="content-stack">
-      <section className="detail-panel" aria-labelledby="quick-scan-scope-title">
-        <h2 id="quick-scan-scope-title">Scan scope</h2>
-        <p>Quick Scan checks the current user’s Downloads and Desktop folders, the temporary directory, and the Windows startup folders. Inaccessible or missing targets remain visible as errors; they are never counted as clean.</p>
-        {clamav?.state === 'stale' ? <p className="inline-warning">The signature database is stale. A detection can still be reported, but a clean verdict is unavailable.</p> : null}
-        {status?.yaraX.state !== 'available' ? <p className="inline-warning">YARA-X has no verified production rule bundle. Complete scan verdicts will remain Unknown.</p> : null}
-        <p className="source-line">Engine: {clamav ? engineStateLabel(clamav.state) : 'not connected'}{clamav?.version ? ` · ${clamav.version}` : ''}{clamav?.signatureVersion ? ` · signature ${clamav.signatureVersion}` : ''}</p>
-        <div className="scan-controls">
-          <button className="button-primary" type="button" disabled={!canStart} onClick={onStart}>
-            {pending ? 'Starting scan…' : 'Start Quick Scan'}
-          </button>
-          {pending && progress?.status === 'running' ? (
-            <button className="button-secondary" type="button" disabled={cancelPending} onClick={onCancel}>
-              {cancelPending ? 'Requesting cancellation…' : 'Cancel scan'}
+        <main className="main-surface">
+          <div className="page-header">
+            <h1 className="page-title">{pageTitle}</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Notifications"
+              title="Notifications"
+              onClick={() => navigate('activity', 'notifications')}
+            >
+              <BellIcon size={18} />
+              {unreadCount > 0 ? <span className="bell-dot" aria-hidden="true" /> : null}
             </button>
-          ) : null}
-        </div>
-        {!canStart && !pending ? <p className="source-line">{fallback}</p> : null}
-      </section>
-
-      {error ? <section className="request-error" role="alert"><strong>Scan request failed</strong><p>{error}</p></section> : null}
-      {!report && lastScanError ? <section className="request-error" role="alert"><strong>Saved scan history is unavailable</strong><p>{lastScanError}</p></section> : null}
-
-      {pending ? (
-        <section className="detail-panel scan-runtime" aria-labelledby="scan-running-title">
-          <h2 id="scan-running-title">Scan in progress</h2>
-          <progress aria-label="Scanning files; total is not known" />
-          <p className="scan-counts" role="status" aria-live="polite">
-            {progress ? `${progress.scannedFiles} scanned · ${progress.skippedFiles} skipped · ${progress.detectedFiles} detected · ${progress.errorFiles} errors` : 'Waiting for the first scan update.'}
-          </p>
-          {progress?.currentPath ? <p className="scan-path"><span>Current item</span><code>{progress.currentPath}</code></p> : null}
-        </section>
-      ) : null}
-
-      {report ? <ScanReportView report={report} isCurrent={isCurrentReport} /> : !pending ? (
-        <section className="empty-panel" aria-labelledby="scan-empty-title">
-          <h2 id="scan-empty-title">No saved scan result yet</h2>
-          <p>Start a Quick Scan when the native backend reports a usable ClamAV engine. Completed reports are stored on this device in the app's local data folder.</p>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-function ScanProgressPage({ progress, pending, cancelPending, error, onCancel }: {
-  progress: ScanProgress | null;
-  pending: boolean;
-  cancelPending: boolean;
-  error: string | null;
-  onCancel: () => void;
-}) {
-  const running = pending && progress?.status === 'running';
-  return (
-    <div className="content-stack">
-      {error ? <section className="request-error" role="alert"><strong>Scan request failed</strong><p>{error}</p></section> : null}
-      {progress ? (
-        <section className="detail-panel scan-runtime" aria-labelledby="progress-title">
-          <span className={`state-chip ${running ? 'unknown' : progress.status === 'completed' ? 'empty' : 'planned'}`}>Scan · {scanStatusLabel(progress.status)}</span>
-          <h2 id="progress-title">{running ? 'Scan in progress' : 'Most recent scan update'}</h2>
-          {running ? <progress aria-label="Scanning files; total is not known" /> : null}
-          <p className="scan-counts" role="status" aria-live="polite">{progress.scannedFiles} scanned · {progress.skippedFiles} skipped · {progress.detectedFiles} detected · {progress.errorFiles} errors</p>
-          {running && progress.currentPath ? <p className="scan-path"><span>Current item</span><code>{progress.currentPath}</code></p> : null}
-          <div className="scan-controls">
-            {running ? <button className="button-secondary" type="button" disabled={cancelPending} onClick={onCancel}>{cancelPending ? 'Requesting cancellation…' : 'Cancel scan'}</button> : null}
-            <a className="text-link" href="#/scan-results">Open scan results</a>
           </div>
-        </section>
-      ) : !pending ? (
-        <section className="empty-panel" aria-labelledby="progress-empty-title">
-          <h2 id="progress-empty-title">No active or recent scan progress</h2>
-          <p>Progress appears here only while a Quick Scan is processing files in the native backend.</p>
-          <a className="button-primary" href="#/quick-scan">Open Quick Scan</a>
-        </section>
-      ) : (
-        <section className="detail-panel scan-runtime" aria-live="polite">
-          <h2>Starting scan</h2>
-          <progress aria-label="Waiting for the scan worker" />
-          <p>Waiting for the first backend progress update.</p>
-        </section>
-      )}
+
+          {globalError ? (
+            <div className="inline-alert error" role="alert">
+              {globalError}
+            </div>
+          ) : null}
+
+          {route.nav === 'dashboard' ? (
+            <DashboardView
+              status={runtimeStatus}
+              lastScan={lastScan}
+              connected={connected}
+              isDesktopRuntime={isDesktopRuntime}
+              startingService={startingService}
+              scanPending={scanPending}
+              language={language}
+              onStartService={() => void handleStartLocalService()}
+              onLaunchScan={(m) => void handleRunScan(m, [], false)}
+              onNavigate={navigate}
+            />
+          ) : null}
+
+          {route.nav === 'protection' ? (
+            <ProtectionView
+              connected={connected}
+              activeTab={route.tab}
+              onTabChange={(t) => navigate('protection', t)}
+              onStatusChanged={() => void refreshBackend()}
+            />
+          ) : null}
+
+          {route.nav === 'scan' ? (
+            <ScanView
+              key={pendingTarget ?? 'scan-view'}
+              connected={connected}
+              activeTab={route.tab}
+              onTabChange={(t) => navigate('scan', t)}
+              initialCustomTarget={pendingTarget}
+              scanPending={scanPending}
+              scanProgress={scanProgress}
+              activeReport={activeReport}
+              lastSavedScan={lastScan}
+              onRunScan={(m, targets, smart) => void handleRunScan(m, targets, smart)}
+            />
+          ) : null}
+
+          {route.nav === 'firewall' ? (
+            <FirewallView
+              connected={connected}
+              activeTab={route.tab}
+              onTabChange={(t) => navigate('firewall', t)}
+            />
+          ) : null}
+
+          {route.nav === 'privacy' ? (
+            <PrivacyView
+              connected={connected}
+              activeTab={route.tab}
+              onTabChange={(t) => navigate('privacy', t)}
+            />
+          ) : null}
+
+          {route.nav === 'utilities' ? (
+            <UtilitiesView
+              connected={connected}
+              activeTab={route.tab}
+              onTabChange={(t) => navigate('utilities', t)}
+            />
+          ) : null}
+
+          {route.nav === 'activity' ? (
+            <ActivityView
+              connected={connected}
+              activeTab={route.tab}
+              onTabChange={(t) => navigate('activity', t)}
+              onNavigate={navigate}
+              onRefreshNotifications={() => void refreshBackend()}
+            />
+          ) : null}
+
+          {route.nav === 'settings' ? (
+            <SettingsView
+              connected={connected}
+              theme={theme}
+              language={language}
+              onThemeChange={setTheme}
+              onLanguageChange={setLanguage}
+            />
+          ) : null}
+        </main>
+      </div>
+
+      <footer className="app-footer">
+        <span>ShieldPlus</span>
+        <span>{footerRight}</span>
+      </footer>
     </div>
   );
 }
+export default App;

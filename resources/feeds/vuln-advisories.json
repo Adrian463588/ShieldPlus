@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "advisories": [
+    {
+      "cveId": "CVE-2025-0411",
+      "packagePattern": "7-zip",
+      "vendor": "Igor Pavlov",
+      "fixedVersion": "24.9",
+      "severity": "high",
+      "confidence": "confirmed",
+      "source": "NVD / 7-Zip Security Notes",
+      "summary": "Mark-of-the-Web protection bypass when extracting specially crafted nested archives."
+    },
+    {
+      "cveId": "CVE-2023-38831",
+      "packagePattern": "winrar",
+      "vendor": "RARLAB",
+      "fixedVersion": "7.01",
+      "severity": "high",
+      "confidence": "confirmed",
+      "source": "NVD / RARLAB",
+      "summary": "Archive filename spoofing allows unintended script execution when opening crafted archives."
+    },
+    {
+      "cveId": "CVE-2024-46461",
+      "packagePattern": "vlc media player",
+      "vendor": "VideoLAN",
+      "fixedVersion": "3.0.21",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "source": "NVD / VideoLAN Security Advisory",
+      "summary": "Integer overflow in MMS module may crash or corrupt process memory on crafted streams."
+    },
+    {
+      "cveId": "CVE-2023-40031",
+      "packagePattern": "notepad++",
+      "vendor": "Notepad++ Team",
+      "fixedVersion": "8.6.9",
+      "severity": "high",
+      "confidence": "confirmed",
+      "source": "NVD / Notepad++ Release Notes",
+      "summary": "Heap buffer write overflow in Utf8_16_Read::convert parser when opening malformed files."
+    },
+    {
+      "cveId": "CVE-2024-50349",
+      "packagePattern": "git",
+      "vendor": "The Git Development Community",
+      "fixedVersion": "2.47.1",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "source": "Git Security Advisory",
+      "summary": "ANSI escape sequences in remote URLs can mislead interactive credential prompts."
+    },
+    {
+      "cveId": "CVE-2024-31497",
+      "packagePattern": "putty",
+      "vendor": "Simon Tatham",
+      "fixedVersion": "0.81",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "source": "NVD / PuTTY Security Advisory",
+      "summary": "Biased ECDSA NIST P-521 nonces allow private key recovery from signed SSH handshakes."
+    },
+    {
+      "cveId": "CVE-2024-9287",
+      "packagePattern": "python",
+      "vendor": "Python Software Foundation",
+      "fixedVersion": "3.12.8",
+      "severity": "medium",
+      "confidence": "suspected",
+      "source": "PSF Security Advisory",
+      "summary": "Command injection risk in virtual environment activation scripts with crafted directory names."
+    },
+    {
+      "cveId": "CVE-2024-6119",
+      "packagePattern": "openssl",
+      "vendor": "OpenSSL Project",
+      "fixedVersion": "3.0.15",
+      "severity": "medium",
+      "confidence": "suspected",
+      "source": "OpenSSL Security Advisory",
+      "summary": "Possible denial of service during X.509 Name Constraints certificate verification."
+    },
+    {
+      "cveId": "CVE-2024-11110",
+      "packagePattern": "google chrome",
+      "vendor": "Google LLC",
+      "fixedVersion": "131.0.6778.86",
+      "severity": "high",
+      "confidence": "confirmed",
+      "source": "Chrome Releases Security Notes",
+      "summary": "Type confusion in V8 JavaScript engine prior to 131.0.6778.86."
+    },
+    {
+      "cveId": "CVE-2024-10467",
+      "packagePattern": "mozilla firefox",
+      "vendor": "Mozilla",
+      "fixedVersion": "132.0.2",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "source": "Mozilla Foundation Security Advisory",
+      "summary": "Security checks bypass in crafted web navigation contexts."
+    },
+    {
+      "cveId": "CVE-2024-45142",
+      "packagePattern": "adobe acrobat",
+      "vendor": "Adobe",
+      "fixedVersion": "24.004.20220",
+      "severity": "high",
+      "confidence": "confirmed",
+      "source": "Adobe Security Bulletin APSB24-92",
+      "summary": "Out-of-bounds read vulnerability in PDF parser."
+    }
+  ]
+}

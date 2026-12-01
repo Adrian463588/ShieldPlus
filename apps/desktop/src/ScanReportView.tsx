@@ -1,55 +1,175 @@
 import type { ScanJobStatus, ScanReport } from './api';
-
-export function ScanReportView({ report, isCurrent, heading, showNavigation = true }: {
-  report: ScanReport;
-  isCurrent: boolean;
-  heading?: string;
-  showNavigation?: boolean;
-}) {
-  const title = report.verdict === 'detected'
-    ? 'Detection reported'
-    : report.verdict === 'clean'
-      ? 'No detection in covered files'
-      : 'Scan result is unknown';
-  const stateClass = report.verdict === 'detected' ? 'planned' : report.verdict === 'clean' ? 'empty' : 'unknown';
-  return (
-    <section className="detail-panel scan-result" aria-labelledby="scan-report-title">
-      <span className={`state-chip ${stateClass}`}>{title} · {scanStatusLabel(report.status)}</span>
-      <h2 id="scan-report-title">{heading ?? (isCurrent ? 'This scan' : 'Latest saved scan result')}</h2>
-      <p className="scan-counts">{report.scannedFiles} scanned · {report.skippedFiles} skipped · {report.detectedFiles} detected · {report.errorFiles} errors</p>
-      <dl className="engine-results">
-        <div><dt>ClamAV</dt><dd>{engineStateLabel(report.clamav)}{report.engineVersion ? ` · ${report.engineVersion}` : ''}</dd></div>
-        <div><dt>YARA-X</dt><dd>{engineStateLabel(report.yaraX)}</dd></div>
-        <div><dt>Signature generation</dt><dd>{report.signatureVersion ?? 'Unavailable'}{report.signatureBuiltAtUnixSeconds ? ` · built ${new Date(report.signatureBuiltAtUnixSeconds * 1000).toLocaleString()}` : ''}</dd></div>
-      </dl>
-      <div className="scan-targets"><strong>Targets</strong><ul>{report.targets.map((target) => <li key={target}><code>{target}</code></li>)}</ul></div>
-      {report.findings.length ? (
-        <div className="scan-findings"><h3>Findings</h3><ul>{report.findings.map((finding, index) => <li key={`${finding.path}-${finding.signature}-${index}`}><strong>{finding.signature}</strong><span>{finding.engine === 'clamAv' ? 'ClamAV' : 'YARA-X'}</span><code>{finding.path}</code></li>)}</ul></div>
-      ) : <p>No findings were returned. The {report.verdict} verdict reflects the configured engine results and scan coverage.</p>}
-      {report.issues.length ? (
-        <div className="scan-issues" aria-labelledby="scan-issues-title">
-          <h3 id="scan-issues-title">Items needing review</h3>
-          <ul>{report.issues.map((issue, index) => <li key={`${issue.kind}-${issue.path ?? 'target'}-${index}`}>
-            <strong className={issue.kind === 'error' ? 'issue-error' : 'issue-skipped'}>{issue.kind === 'error' ? 'Error' : 'Skipped'}</strong>
-            {issue.path ? <code>{issue.path}</code> : null}
-            <span>{issue.reason}</span>
-          </li>)}</ul>
-        </div>
-      ) : null}
-      {showNavigation ? (
-        <nav className="scan-links" aria-label="Scan navigation">
-          <a className="text-link" href="#/quick-scan">Back to Quick Scan</a>
-          <a className="text-link" href="#/scan-progress">Review scan progress</a>
-        </nav>
-      ) : null}
-    </section>
-  );
-}
+import { formatUnixTime } from './views/format';
 
 export function engineStateLabel(state: string): string {
-  return state === 'notImplemented' ? 'Not implemented' : state.charAt(0).toUpperCase() + state.slice(1);
+  return state === 'notImplemented'
+    ? 'Not implemented'
+    : state.charAt(0).toUpperCase() + state.slice(1);
 }
 
 export function scanStatusLabel(status: ScanJobStatus): string {
-  return status === 'completed' ? 'completed' : status === 'partial' ? 'partial coverage' : status === 'cancelled' ? 'cancelled' : status === 'failed' ? 'failed' : 'running';
+  switch (status) {
+    case 'completed':
+      return 'Completed';
+    case 'partial':
+      return 'Partial coverage';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'failed':
+      return 'Failed';
+    case 'paused':
+      return 'Paused';
+    case 'queued':
+      return 'Queued';
+    case 'running':
+      return 'Running';
+  }
+}
+
+export function ScanReportView({
+  report,
+  heading,
+  onQuarantine,
+  onExport,
+}: {
+  report: ScanReport;
+  heading?: string;
+  onQuarantine?: (path: string, signature: string) => void;
+  onExport?: (jobId: string) => void;
+}) {
+  const verdictLabel =
+    report.verdict === 'detected'
+      ? 'Threat detected'
+      : report.verdict === 'clean'
+        ? 'No threats found'
+        : 'Coverage incomplete';
+  const badgeClass =
+    report.verdict === 'detected'
+      ? 'badge badge-danger'
+      : report.verdict === 'clean'
+        ? 'badge badge-healthy'
+        : 'badge badge-warning';
+
+  return (
+    <section className="surface-panel" aria-labelledby="scan-report-title">
+      <div className="panel-header">
+        <div>
+          <h2 id="scan-report-title" className="panel-title">
+            {heading ?? 'Scan summary'}
+          </h2>
+          <p className="muted-note">
+            {report.scannedFiles} checked · {report.cachedFiles ?? 0} cached ·{' '}
+            {report.skippedFiles} skipped · {report.detectedFiles} detected · {report.errorFiles}{' '}
+            errors
+          </p>
+        </div>
+        <div className="row-actions">
+          <span className={badgeClass}>
+            {verdictLabel} · {scanStatusLabel(report.status)}
+          </span>
+          {onExport ? (
+            <button
+              type="button"
+              className="btn btn-compact"
+              onClick={() => onExport(report.jobId)}
+            >
+              Export report
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="kv-list" style={{ marginBottom: 12 }}>
+        <div className="kv-key">Finished</div>
+        <div className="kv-val">{formatUnixTime(report.endedAtUnixSeconds)}</div>
+        <div className="kv-key">Signature coverage</div>
+        <div className="kv-val">
+          Engine A: {engineStateLabel(report.clamav)} · Engine B: {engineStateLabel(report.yaraX)}
+        </div>
+        <div className="kv-key">Locations scanned</div>
+        <div className="kv-val">
+          {report.targets.length > 0 ? report.targets.join(', ') : 'None'}
+        </div>
+      </div>
+
+      {report.findings.length > 0 ? (
+        <div className="table-wrap" style={{ marginTop: 12 }}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Detection</th>
+                <th>Engine</th>
+                <th>File path</th>
+                {onQuarantine ? <th>Action</th> : null}
+              </tr>
+            </thead>
+            <tbody>
+              {report.findings.map((finding, index) => (
+                <tr key={`${finding.path}-${finding.signature}-${index}`}>
+                  <td>
+                    <strong>{finding.signature}</strong>
+                  </td>
+                  <td>{finding.engine === 'clamAv' ? 'Definitions' : 'Pattern rules'}</td>
+                  <td>
+                    <code>{finding.path}</code>
+                  </td>
+                  {onQuarantine ? (
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-compact btn-primary"
+                        onClick={() => onQuarantine(finding.path, finding.signature)}
+                      >
+                        Quarantine
+                      </button>
+                    </td>
+                  ) : null}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="muted-note">
+          {report.verdict === 'clean'
+            ? 'All covered files passed active checks with no matches.'
+            : 'Some files or checks could not complete; inspect items below before assuming clean state.'}
+        </p>
+      )}
+
+      {report.issues.length > 0 ? (
+        <div style={{ marginTop: 14 }}>
+          <h3 className="section-heading">Skipped or incomplete items</h3>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Path</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.issues.map((issue, idx) => (
+                  <tr key={`${issue.kind}-${idx}`}>
+                    <td>
+                      <span
+                        className={
+                          issue.kind === 'error' ? 'badge badge-danger' : 'badge badge-warning'
+                        }
+                      >
+                        {issue.kind === 'error' ? 'Error' : 'Skipped'}
+                      </span>
+                    </td>
+                    <td>{issue.path ? <code>{issue.path}</code> : '—'}</td>
+                    <td>{issue.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
 }

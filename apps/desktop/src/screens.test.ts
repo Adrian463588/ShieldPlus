@@ -1,26 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { routeFromHash, screens } from './screens';
+import { PRIMARY_NAV, resolveRouteFromHash, routeToHash } from './screens';
 
-describe('foundation screen inventory', () => {
-  it('covers all 29 planned Sprint 0 screens', () => {
-    expect(screens).toHaveLength(29);
-    expect(new Set(screens.map(({ id }) => id)).size).toBe(29);
+describe('Clean Crayon v2 navigation architecture', () => {
+  it('defines exactly 8 primary sidebar entries matching design specification', () => {
+    expect(PRIMARY_NAV).toHaveLength(8);
+    expect(PRIMARY_NAV.map((n) => n.id)).toEqual([
+      'dashboard',
+      'protection',
+      'scan',
+      'firewall',
+      'privacy',
+      'utilities',
+      'activity',
+      'settings',
+    ]);
   });
 
-  it('falls back to the overview for an unknown route', () => {
-    expect(routeFromHash('#/not-a-screen')).toBe('dashboard');
-  });
-
-  it('marks Quick Scan as conditional and other unavailable capabilities explicitly', () => {
-    expect(screens.find(({ id }) => id === 'quick-scan')?.state).toBe('Conditional');
-    const unavailable = screens.filter(({ id }) => ['quick-scan', 'firewall', 'real-time-protection'].includes(id));
-    expect(unavailable.every(({ state }) => ['Conditional', 'Not implemented', 'Unsupported'].includes(state))).toBe(true);
-  });
-
-  it('describes Activity History as local Quick Scan history only', () => {
-    const activity = screens.find(({ id }) => id === 'activity');
-    expect(activity?.state).toBe('Conditional');
-    expect(activity?.detail).toContain('service activity and other security events are unavailable');
+  it('resolves unknown routes back to dashboard and preserves sub-tab deep links', () => {
+    expect(resolveRouteFromHash('#/not-a-screen')).toEqual({ nav: 'dashboard' });
+    expect(resolveRouteFromHash('#/quarantine')).toEqual({ nav: 'scan', tab: 'quarantine' });
+    expect(resolveRouteFromHash('#/utilities?tab=shredder')).toEqual({
+      nav: 'utilities',
+      tab: 'shredder',
+    });
+    expect(routeToHash('scan', 'updates')).toBe('#/scan?tab=updates');
   });
 });
-

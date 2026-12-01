@@ -1,0 +1,19 @@
+{
+  "channel": "threatFeed",
+  "generation": 1,
+  "version": "2026.12.01-1",
+  "builtAtUnixSeconds": 1764589600,
+  "files": [
+    {
+      "path": "threat-domains.json",
+      "sha256": "5df7ca69b0b82f74a0d5966fe1b4672fb592ae39a3c4f14b01c111d1e3f120ad",
+      "sizeBytes": 2715
+    },
+    {
+      "path": "vuln-advisories.json",
+      "sha256": "d6d0b722e064fa3fe9ef74f1ff7dbcee775adc28b304827907fe334a888e4c2c",
+      "sizeBytes": 3932
+    }
+  ],
+  "signatureHex": "1446df160653d326b062ea7602ecec321d43ccd5c50992bab673973704627b32034390b0ff6ddbb0ef49f35c2a5758e18917aedad2f7bc41b239d77f37fc238e"
+}
