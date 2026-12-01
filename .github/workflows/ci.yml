@@ -108,7 +108,8 @@ jobs:
         with:
           toolchain: 1.100.0
           targets: x86_64-pc-windows-msvc
-      - name: Build and exercise the Windows product installer
+      - name: Build the baseline and candidate Windows installers
+        timeout-minutes: 30
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -116,7 +117,6 @@ jobs:
           $baseline = Join-Path $env:GITHUB_WORKSPACE 'installer-baseline'
           $evidence = Join-Path $env:RUNNER_TEMP 'shieldplus-package-evidence'
           $desktop = Join-Path $env:CARGO_TARGET_DIR 'release/shieldplus-desktop.exe'
-          $bundles = Join-Path $env:CARGO_TARGET_DIR 'release/bundle/nsis'
           npm --prefix (Join-Path $baseline 'apps/desktop') ci
           if ($LASTEXITCODE -ne 0) { throw 'Baseline npm install failed.' }
           npm --prefix apps/desktop ci
@@ -127,5 +127,13 @@ jobs:
           $candidateHash = (Get-FileHash -LiteralPath $desktop).Hash
           node ./scripts/generate-sbom.mjs (Join-Path $evidence 'candidate') '0.1.0-alpha.2'
           if ($LASTEXITCODE -ne 0) { throw 'Candidate SBOM generation failed.' }
-          & ./scripts/test-product-installer.ps1 -BaselineInstaller (Join-Path $bundles 'ShieldPlus_0.1.0-alpha.1_x64-setup.exe') -CandidateInstaller (Join-Path $bundles 'ShieldPlus_0.1.0-alpha.2_x64-setup.exe') -BaselineDesktopHash $baselineHash -CandidateDesktopHash $candidateHash
+          "SHIELDPLUS_BASELINE_DESKTOP_HASH=$baselineHash" >> $env:GITHUB_ENV
+          "SHIELDPLUS_CANDIDATE_DESKTOP_HASH=$candidateHash" >> $env:GITHUB_ENV
+
+      - name: Exercise the Windows product installer
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $bundles = Join-Path $env:RUNNER_TEMP 'shieldplus-product-target/release/bundle/nsis'
+          & ./scripts/test-product-installer.ps1 -BaselineInstaller (Join-Path $bundles 'ShieldPlus_0.1.0-alpha.1_x64-setup.exe') -CandidateInstaller (Join-Path $bundles 'ShieldPlus_0.1.0-alpha.2_x64-setup.exe') -BaselineDesktopHash $env:SHIELDPLUS_BASELINE_DESKTOP_HASH -CandidateDesktopHash $env:SHIELDPLUS_CANDIDATE_DESKTOP_HASH
 

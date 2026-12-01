@@ -32,6 +32,7 @@ $profileHash = (Get-FileHash -LiteralPath $profileFixture).Hash
 function Invoke-SilentExe([string] $file, [switch] $Setup) {
     $arguments = @('/S')
     if ($Setup) { $arguments += "/D=$installDir" }
+    Write-Host "Running $(Split-Path -Leaf $file) in silent mode."
     $process = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "$(Split-Path -Leaf $file) exited $($process.ExitCode)." }
 }
