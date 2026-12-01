@@ -99,7 +99,7 @@ jobs:
           ref: d3c81b83e1004009352cc9078a38c04f49cd307b
           path: installer-baseline
           persist-credentials: false
-      - uses: actions/setup-node@949feb241d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.11.0
           cache: npm
