@@ -1,10 +1,18 @@
-use std::{ffi::c_void, path::PathBuf};
+use std::{
+    collections::HashSet,
+    ffi::c_void,
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use shieldplus_contracts::{
     privacy::{
         MediaDeviceKind, MediaPrivacyEntry, MitigationCheck, MitigationState, PrivacyAuditReport,
     },
-    utilities::{DriverInventoryItem, StartupItem, WindowsUpdateItem, WindowsUpdateReport},
+    utilities::{
+        DiskHealthMetric, DriverInventoryItem, HardwareMetrics, RecycleBinInfo, RecycleBinOutcome,
+        SoftwareInventoryItem, StartupItem, WindowsUpdateItem, WindowsUpdateReport,
+    },
 };
 use windows::{
     Win32::{
@@ -13,7 +21,10 @@ use windows::{
             SPDRP_DRIVER, SPDRP_MFG, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
             SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
         },
-        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, RPC_E_CHANGED_MODE},
+        Foundation::{
+            ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, FILETIME, RPC_E_CHANGED_MODE,
+        },
+        Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -28,21 +39,27 @@ use windows::{
             Services::{
                 GetServiceDirectory, SERVICE_STATUS_HANDLE, ServiceDirectoryPersistentState,
             },
+            SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
             Threading::{
-                GetCurrentProcess, GetProcessMitigationPolicy, ProcessASLRPolicy,
+                GetCurrentProcess, GetProcessMitigationPolicy, GetSystemTimes, ProcessASLRPolicy,
                 ProcessControlFlowGuardPolicy, ProcessDEPPolicy,
             },
             UpdateAgent::{IUpdateSession, UpdateSession},
         },
         UI::Shell::{
-            QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
-            SHQueryUserNotificationState,
+            QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, SHERB_NOCONFIRMATION,
+            SHERB_NOPROGRESSUI, SHERB_NOSOUND, SHEmptyRecycleBinW, SHQUERYRBINFO,
+            SHQueryRecycleBinW, SHQueryUserNotificationState,
         },
     },
     core::{BSTR, PCWSTR, PWSTR},
 };
 
-use crate::{from_wide_nul, wide_null};
+use crate::{
+    from_wide_nul,
+    fs::{detect_media_kind, enumerate_fixed_drives, query_disk_space},
+    wide_null,
+};
 
 const WINDOWS_EPOCH_DIFF_100NS: u64 = 116_444_736_000_000_000;
 
@@ -423,6 +440,7 @@ pub fn list_startup_items() -> Vec<StartupItem> {
         let enabled = approved
             .get(&name)
             .is_none_or(|bytes| bytes.first().copied().unwrap_or(2) % 2 == 0);
+        let impact = classify_startup_impact(&command);
         items.push(StartupItem {
             id: format!("hkcu-run:{name}"),
             name,
@@ -431,6 +449,7 @@ pub fn list_startup_items() -> Vec<StartupItem> {
             location: "Registry (Current User Run)".to_owned(),
             enabled,
             reversible: true,
+            impact_hint: Some(impact),
         });
     }
 
@@ -445,19 +464,307 @@ pub fn list_startup_items() -> Vec<StartupItem> {
                     if name.eq_ignore_ascii_case("desktop.ini") {
                         continue;
                     }
+                    let cmd = path.to_string_lossy().into_owned();
+                    let impact = classify_startup_impact(&cmd);
                     items.push(StartupItem {
                         id: format!("startup-folder:{name}"),
                         name,
-                        command: path.to_string_lossy().into_owned(),
+                        command: cmd,
                         publisher: None,
                         location: "User Startup Folder".to_owned(),
                         enabled: true,
                         reversible: false,
+                        impact_hint: Some(impact),
                     });
                 }
             }
         }
     }
+    items
+}
+
+fn classify_startup_impact(command: &str) -> String {
+    let lower = command.to_ascii_lowercase();
+    if lower.contains("electron")
+        || lower.contains("teams")
+        || lower.contains("discord")
+        || lower.contains("steam")
+        || lower.contains("chrome")
+        || lower.contains("edge")
+        || lower.contains("onedrive")
+    {
+        "High".to_owned()
+    } else if lower.contains("updater") || lower.contains("helper") || lower.contains("tray") {
+        "Medium".to_owned()
+    } else {
+        "Low".to_owned()
+    }
+}
+
+/// Captures read-only Win32 CPU/memory/disk and DXGI GPU telemetry (`E13-F04`).
+/// Thermal sensors not safely exposed in user-mode Win32 APIs stay `None` (`temp_status = "Unknown"`).
+#[must_use]
+pub fn query_hardware_metrics() -> HardwareMetrics {
+    let captured_at_unix_seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+
+    let cpu_usage_percent = sample_cpu_percent();
+
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: u32::try_from(size_of::<MEMORYSTATUSEX>()).unwrap_or(64),
+        dwMemoryLoad: 0,
+        ullTotalPhys: 0,
+        ullAvailPhys: 0,
+        ullTotalPageFile: 0,
+        ullAvailPageFile: 0,
+        ullTotalVirtual: 0,
+        ullAvailVirtual: 0,
+        ullAvailExtendedVirtual: 0,
+    };
+    // SAFETY: `mem.dwLength` matches `size_of::<MEMORYSTATUSEX>()`.
+    #[allow(unsafe_code)]
+    let mem_ok = unsafe { GlobalMemoryStatusEx(&raw mut mem) }.is_ok();
+    let (memory_total_bytes, memory_available_bytes, memory_used_percent) = if mem_ok {
+        (
+            mem.ullTotalPhys,
+            mem.ullAvailPhys,
+            u8::try_from(mem.dwMemoryLoad.min(100)).unwrap_or(0),
+        )
+    } else {
+        (0, 0, 0)
+    };
+
+    let (gpu_name, gpu_vram_bytes) = query_primary_gpu();
+    let disks = enumerate_fixed_drives()
+        .into_iter()
+        .filter_map(|drive| {
+            let (total_bytes, free_bytes) = query_disk_space(&drive)?;
+            let used_bytes = total_bytes.saturating_sub(free_bytes);
+            let used_percent = total_bytes
+                .checked_div(100)
+                .and_then(|step| used_bytes.checked_div(step.max(1)))
+                .and_then(|pct| u8::try_from(pct.min(100)).ok())
+                .unwrap_or(0);
+            let drive_str = drive.to_string_lossy().into_owned();
+            let drive_letter = drive_str.trim_end_matches('\\').to_owned();
+            Some(DiskHealthMetric {
+                drive_letter: drive_letter.clone(),
+                label: format!("Local Disk ({drive_letter})"),
+                total_bytes,
+                free_bytes,
+                used_percent,
+                media_kind: detect_media_kind(&drive),
+            })
+        })
+        .collect();
+
+    HardwareMetrics {
+        captured_at_unix_seconds,
+        cpu_usage_percent,
+        memory_total_bytes,
+        memory_available_bytes,
+        memory_used_percent,
+        gpu_name,
+        gpu_vram_bytes,
+        cpu_temp_celsius: None,
+        temp_status: "Unknown".to_owned(),
+        temp_note: "CPU and GPU temperature sensors are marked Unknown because ShieldPlus avoids unverified kernel drivers in user mode."
+            .to_owned(),
+        disks,
+    }
+}
+
+fn read_cpu_ticks() -> Option<(u64, u64, u64)> {
+    let mut idle = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: Output pointers point to aligned stack `FILETIME` structs.
+    #[allow(unsafe_code)]
+    unsafe {
+        GetSystemTimes(
+            Some(&raw mut idle),
+            Some(&raw mut kernel),
+            Some(&raw mut user),
+        )
+        .ok()?;
+    }
+    let to_u64 = |ft: FILETIME| (u64::from(ft.dwHighDateTime) << 32) | u64::from(ft.dwLowDateTime);
+    Some((to_u64(idle), to_u64(kernel), to_u64(user)))
+}
+
+fn sample_cpu_percent() -> Option<u8> {
+    let (idle0, kernel0, user0) = read_cpu_ticks()?;
+    std::thread::sleep(Duration::from_millis(80));
+    let (idle1, kernel1, user1) = read_cpu_ticks()?;
+    let idle_delta = idle1.saturating_sub(idle0);
+    let total_delta = kernel1
+        .saturating_sub(kernel0)
+        .saturating_add(user1.saturating_sub(user0));
+    if total_delta == 0 {
+        return Some(0);
+    }
+    let busy = total_delta.saturating_sub(idle_delta);
+    let pct = busy.saturating_mul(100) / total_delta;
+    u8::try_from(pct.min(100)).ok()
+}
+
+fn query_primary_gpu() -> (Option<String>, Option<u64>) {
+    // SAFETY: Standard read-only DXGI adapter enumeration.
+    #[allow(unsafe_code)]
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return (None, None);
+    };
+
+    let mut best: Option<(String, u64, bool)> = None;
+    for index in 0..8_u32 {
+        // SAFETY: `index` enumerates adapters sequentially until DXGI returns NotFound.
+        #[allow(unsafe_code)]
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(index) }) else {
+            break;
+        };
+        // SAFETY: `adapter` is a valid COM interface returned by `EnumAdapters1`.
+        #[allow(unsafe_code)]
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        let is_software =
+            (desc.Flags & u32::try_from(DXGI_ADAPTER_FLAG_SOFTWARE.0).unwrap_or(2)) != 0;
+        let name = from_wide_nul(&desc.Description);
+        let vram = u64::try_from(desc.DedicatedVideoMemory).unwrap_or(0);
+        let should_replace = match &best {
+            None => true,
+            Some((_, best_vram, best_soft)) => !is_software && (*best_soft || vram > *best_vram),
+        };
+        if should_replace && !name.is_empty() {
+            best = Some((name, vram, is_software));
+        }
+    }
+    best.map_or((None, None), |(name, vram, _)| (Some(name), Some(vram)))
+}
+
+/// Queries total item count and size inside the Windows Recycle Bin (`E13-F01`).
+#[must_use]
+pub fn query_recycle_bin() -> RecycleBinInfo {
+    let mut info = SHQUERYRBINFO {
+        cbSize: u32::try_from(size_of::<SHQUERYRBINFO>()).unwrap_or(24),
+        i64Size: 0,
+        i64NumItems: 0,
+    };
+    // SAFETY: `info.cbSize` is initialized and `pszRootPath` NULL queries all drives.
+    #[allow(unsafe_code)]
+    match unsafe { SHQueryRecycleBinW(PCWSTR::null(), &raw mut info) } {
+        Ok(()) => RecycleBinInfo {
+            item_count: u64::try_from(info.i64NumItems.max(0)).unwrap_or(0),
+            total_bytes: u64::try_from(info.i64Size.max(0)).unwrap_or(0),
+            error: None,
+        },
+        Err(err) => RecycleBinInfo {
+            item_count: 0,
+            total_bytes: 0,
+            error: Some(format!("Failed querying Recycle Bin: {err}")),
+        },
+    }
+}
+
+/// Permanently empties the Windows Recycle Bin across fixed volumes (`E13-F01`).
+/// Callers MUST enforce explicit user confirmation before invoking this adapter.
+///
+/// # Errors
+/// Returns an error message if Windows refuses or fails to empty the Recycle Bin.
+pub fn empty_recycle_bin() -> Result<RecycleBinOutcome, String> {
+    let before = query_recycle_bin();
+    if let Some(err) = before.error {
+        return Err(err);
+    }
+    if before.item_count == 0 && before.total_bytes == 0 {
+        return Ok(RecycleBinOutcome {
+            deleted_items: 0,
+            freed_bytes: 0,
+            note: "Recycle Bin is already empty.".to_owned(),
+        });
+    }
+    // SAFETY: Invoked silently (`SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND`)
+    // only after interactive UI and service confirmation gates passed.
+    #[allow(unsafe_code)]
+    unsafe {
+        SHEmptyRecycleBinW(
+            None,
+            PCWSTR::null(),
+            SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND,
+        )
+    }
+    .map_err(|err| format!("Failed emptying Recycle Bin: {err}"))?;
+
+    Ok(RecycleBinOutcome {
+        deleted_items: before.item_count,
+        freed_bytes: before.total_bytes,
+        note: format!(
+            "Emptied {} Recycle Bin item(s), freeing {} byte(s).",
+            before.item_count, before.total_bytes
+        ),
+    })
+}
+
+/// Enumerates installed software from HKLM (64/32-bit) and HKCU Uninstall keys with publisher metadata (`E13-F05`).
+#[must_use]
+pub fn read_installed_software_detailed() -> Vec<SoftwareInventoryItem> {
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+
+    for (hive, path, hive_label) in [
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKLM (64-bit)",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKLM (32-bit)",
+        ),
+        (
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            "HKCU",
+        ),
+    ] {
+        for sub in enum_subkeys(hive, path) {
+            let full = format!(r"{path}\{sub}");
+            let Some(name) = read_reg_string(hive, &full, "DisplayName") else {
+                continue;
+            };
+            if name.trim().is_empty() {
+                continue;
+            }
+            let version = read_reg_string(hive, &full, "DisplayVersion");
+            let publisher = read_reg_string(hive, &full, "Publisher");
+            let install_date = read_reg_string(hive, &full, "InstallDate");
+            let estimated_size_kb = read_reg_dword(hive, &full, "EstimatedSize").map(u64::from);
+            let dedup_key = format!(
+                "{}|{}",
+                name.to_ascii_lowercase(),
+                version.as_deref().unwrap_or("")
+            );
+            if seen.insert(dedup_key) {
+                items.push(SoftwareInventoryItem {
+                    name,
+                    version,
+                    publisher,
+                    install_date,
+                    estimated_size_kb,
+                    source_hive: hive_label.to_owned(),
+                });
+            }
+        }
+    }
+
+    items.sort_by(|a, b| {
+        a.name
+            .to_ascii_lowercase()
+            .cmp(&b.name.to_ascii_lowercase())
+    });
+    items.truncate(500);
     items
 }
 

@@ -2,19 +2,25 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   analyzeStorage,
   checkWindowsUpdates,
+  emptyRecycleBin,
   executeCleanup,
   executeShred,
+  getHardwareMetrics,
   listDrivers,
+  listInstalledSoftware,
   listStartupItems,
-  previewCleanup,
+  previewCleanupWithOptions,
   previewShred,
   readableApiError,
   setStartupItemEnabled,
   type CleanupOutcome,
   type CleanupPreview,
   type DriverInventoryItem,
+  type HardwareMetrics,
+  type RecycleBinOutcome,
   type ShredOutcome,
   type ShredPreview,
+  type SoftwareInventoryItem,
   type StartupItem,
   type StorageAnalysis,
   type WindowsUpdateReport,
@@ -37,10 +43,17 @@ export function UtilitiesView({
   const [cleanupPreview, setCleanupPreview] = useState<CleanupPreview | null>(null);
   const [selectedCleanIds, setSelectedCleanIds] = useState<string[]>([]);
   const [cleanupOutcome, setCleanupOutcome] = useState<CleanupOutcome | null>(null);
+  const [includeBrowserCache, setIncludeBrowserCache] = useState(false);
+  const [includeRecycleBin, setIncludeRecycleBin] = useState(true);
+  const [confirmEmptyRecycle, setConfirmEmptyRecycle] = useState(false);
+  const [recycleOutcome, setRecycleOutcome] = useState<RecycleBinOutcome | null>(null);
 
   const [storageRoot, setStorageRoot] = useState('');
   const [storageData, setStorageData] = useState<StorageAnalysis | null>(null);
   const [startup, setStartup] = useState<StartupItem[]>([]);
+  const [hwMetrics, setHwMetrics] = useState<HardwareMetrics | null>(null);
+  const [softwareList, setSoftwareList] = useState<SoftwareInventoryItem[]>([]);
+  const [softwareFilter, setSoftwareFilter] = useState('');
 
   const [shredPaths, setShredPaths] = useState('');
   const [shredPrev, setShredPrev] = useState<ShredPreview | null>(null);
@@ -61,13 +74,20 @@ export function UtilitiesView({
         setStorageData(await analyzeStorage(null));
       } else if (tab === 'updates' && drivers.length === 0) {
         setDrivers(await listDrivers());
+      } else if (tab === 'hardware') {
+        const [hw, sw] = await Promise.all([
+          getHardwareMetrics(),
+          softwareList.length > 0 ? Promise.resolve(softwareList) : listInstalledSoftware(),
+        ]);
+        setHwMetrics(hw);
+        setSoftwareList(sw);
       }
     } catch (reason) {
       setError(readableApiError(reason, 'Unable to load utility data.'));
     } finally {
       setBusy(false);
     }
-  }, [connected, tab, storageData, drivers.length]);
+  }, [connected, tab, storageData, drivers.length, softwareList]);
 
   useEffect(() => {
     if (!connected) return;
@@ -76,6 +96,15 @@ export function UtilitiesView({
       void listStartupItems()
         .then((res) => { if (!cancelled) setStartup(res); })
         .catch((r: unknown) => { if (!cancelled) setError(readableApiError(r, 'Unable to list startup items.')); });
+    } else if (tab === 'hardware') {
+      void Promise.all([getHardwareMetrics(), listInstalledSoftware()])
+        .then(([hw, sw]) => {
+          if (!cancelled) {
+            setHwMetrics(hw);
+            setSoftwareList(sw);
+          }
+        })
+        .catch((r: unknown) => { if (!cancelled) setError(readableApiError(r, 'Unable to load hardware & software telemetry.')); });
     } else if (tab === 'storage' && !storageData) {
       void analyzeStorage(null)
         .then((res) => { if (!cancelled) setStorageData(res); })
@@ -107,6 +136,7 @@ export function UtilitiesView({
         {[
           ['cleanup', 'Cleanup'],
           ['storage', 'Storage'],
+          ['hardware', 'Hardware & Software'],
           ['startup', 'Startup'],
           ['shredder', 'File shredder'],
           ['updates', 'Windows Update & Drivers'],
@@ -141,8 +171,12 @@ export function UtilitiesView({
                 setBusy(true);
                 setError(null);
                 setCleanupOutcome(null);
+                setRecycleOutcome(null);
                 try {
-                  const prev = await previewCleanup();
+                  const prev = await previewCleanupWithOptions({
+                    includeRecycleBin,
+                    includeBrowserCache,
+                  });
                   setCleanupPreview(prev);
                   setSelectedCleanIds(prev.candidates.map((c) => c.id));
                 } catch (reason) {
@@ -152,8 +186,26 @@ export function UtilitiesView({
                 }
               }}
             >
-              {busy ? 'Scanning...' : 'Preview temporary files'}
+              {busy ? 'Scanning...' : 'Preview cleanup'}
             </button>
+          </div>
+          <div className="row-actions" style={{ marginBottom: 10 }}>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={includeBrowserCache}
+                onChange={(e) => setIncludeBrowserCache(e.target.checked)}
+              />
+              <span>Include Edge/Chrome HTTP cache (`Cache_Data` only — cookies/passwords untouched)</span>
+            </label>
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={includeRecycleBin}
+                onChange={(e) => setIncludeRecycleBin(e.target.checked)}
+              />
+              <span>Query Windows Recycle Bin size</span>
+            </label>
           </div>
 
           {cleanupPreview ? (
@@ -223,6 +275,57 @@ export function UtilitiesView({
               Removed {cleanupOutcome.deletedFiles} file(s), freed {formatBytes(cleanupOutcome.freedBytes)}.
             </div>
           ) : null}
+
+          {cleanupPreview?.recycleBin ? (
+            <div className="surface-panel" style={{ marginTop: 14, padding: 14 }}>
+              <div className="panel-header">
+                <div>
+                  <strong>Windows Recycle Bin</strong>
+                  <p className="muted-note">
+                    {cleanupPreview.recycleBin.itemCount} item(s) · {formatBytes(cleanupPreview.recycleBin.totalBytes)}
+                  </p>
+                </div>
+                {!confirmEmptyRecycle ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    disabled={busy || cleanupPreview.recycleBin.itemCount === 0}
+                    onClick={() => setConfirmEmptyRecycle(true)}
+                  >
+                    Empty Recycle Bin...
+                  </button>
+                ) : (
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        setError(null);
+                        try {
+                          setRecycleOutcome(await emptyRecycleBin(true));
+                          setConfirmEmptyRecycle(false);
+                        } catch (reason) {
+                          setError(readableApiError(reason, 'Failed emptying Recycle Bin.'));
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      Confirm permanent empty
+                    </button>
+                    <button type="button" className="btn" onClick={() => setConfirmEmptyRecycle(false)}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
+              </div>
+              {recycleOutcome ? (
+                <div className="inline-alert info" style={{ marginTop: 8 }}>{recycleOutcome.note}</div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       ) : null}
 
@@ -262,7 +365,7 @@ export function UtilitiesView({
           {storageData ? (
             <>
               <p className="muted-note">
-                <code>{storageData.rootPath}</code> · Free: {formatBytes(storageData.freeBytes)} of {formatBytes(storageData.totalBytes)} · {storageData.boundedNote}
+                <code>{storageData.rootPath}</code> · Free: {formatBytes(storageData.freeBytes)} of {formatBytes(storageData.totalBytes)} · Hidden items: {storageData.hiddenCount ?? 0} · Access denied: {storageData.accessDeniedCount ?? 0} · Skipped links: {storageData.skippedReparseCount ?? 0}
               </p>
               <div className="table-wrap" style={{ marginTop: 10 }}>
                 <table className="data-table">
@@ -277,7 +380,10 @@ export function UtilitiesView({
                   <tbody>
                     {storageData.topEntries.map((entry) => (
                       <tr key={entry.path}>
-                        <td><strong>{entry.name}</strong></td>
+                        <td>
+                          <strong>{entry.name}</strong>{' '}
+                          {entry.isHidden ? <span className="badge badge-neutral">Hidden</span> : null}
+                        </td>
                         <td>{entry.isDir ? 'Folder' : 'File'}</td>
                         <td>{entry.itemCount}</td>
                         <td>{formatBytes(entry.sizeBytes)}</td>
@@ -316,7 +422,10 @@ export function UtilitiesView({
                 <tbody>
                   {startup.map((item) => (
                     <tr key={item.id}>
-                      <td><strong>{item.name}</strong></td>
+                      <td>
+                        <strong>{item.name}</strong>{' '}
+                        {item.impactHint ? <span className="badge badge-neutral">{item.impactHint} impact</span> : null}
+                      </td>
                       <td>{item.location}</td>
                       <td><code>{item.command}</code></td>
                       <td>
@@ -535,6 +644,119 @@ export function UtilitiesView({
                       <td>{d.driverDate ?? '—'}</td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      ) : null}
+
+      {tab === 'hardware' ? (
+        <>
+          <section className="surface-panel">
+            <div className="panel-header">
+              <div>
+                <h2 className="panel-title">Hardware Telemetry (Read-Only Win32 &amp; DXGI)</h2>
+                <p className="muted-note">
+                  {hwMetrics?.tempNote ?? 'Live CPU, memory, DXGI graphics, and fixed disk metrics.'}
+                </p>
+              </div>
+              <button type="button" className="btn btn-compact" disabled={busy} onClick={() => void loadTab()}>
+                Refresh
+              </button>
+            </div>
+            {hwMetrics ? (
+              <>
+                <div className="kv-list" style={{ marginBottom: 14 }}>
+                  <div className="kv-key">CPU utilization</div>
+                  <div className="kv-val">{hwMetrics.cpuUsagePercent != null ? `${hwMetrics.cpuUsagePercent}%` : 'Unknown'}</div>
+                  <div className="kv-key">Memory (RAM)</div>
+                  <div className="kv-val">
+                    {hwMetrics.memoryUsedPercent}% used ({formatBytes(hwMetrics.memoryAvailableBytes)} free of {formatBytes(hwMetrics.memoryTotalBytes)})
+                    <div className="meter-track" aria-hidden="true">
+                      <div className="meter-fill" style={{ width: `${hwMetrics.memoryUsedPercent}%` }} />
+                    </div>
+                  </div>
+                  <div className="kv-key">Graphics adapter</div>
+                  <div className="kv-val">
+                    {hwMetrics.gpuName ?? 'Unknown'}
+                    {hwMetrics.gpuVramBytes ? ` (${formatBytes(hwMetrics.gpuVramBytes)} VRAM)` : ''}
+                  </div>
+                  <div className="kv-key">Thermal sensors</div>
+                  <div className="kv-val">
+                    <span className="badge badge-neutral">{hwMetrics.tempStatus}</span>{' '}
+                    {hwMetrics.cpuTempCelsius != null ? `${hwMetrics.cpuTempCelsius} °C` : 'No kernel driver bundled'}
+                  </div>
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Drive</th>
+                        <th>Media</th>
+                        <th>Free</th>
+                        <th>Total</th>
+                        <th>Used</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {hwMetrics.disks.map((d) => (
+                        <tr key={d.driveLetter}>
+                          <td><strong>{d.driveLetter}</strong></td>
+                          <td>{d.mediaKind.toUpperCase()}</td>
+                          <td>{formatBytes(d.freeBytes)}</td>
+                          <td>{formatBytes(d.totalBytes)}</td>
+                          <td>{d.usedPercent}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            ) : null}
+          </section>
+
+          <section className="surface-panel">
+            <div className="panel-header">
+              <h2 className="panel-title">Installed Software Inventory ({softwareList.length})</h2>
+              <input
+                aria-label="Filter installed software"
+                className="input"
+                style={{ maxWidth: 260 }}
+                value={softwareFilter}
+                onChange={(e) => setSoftwareFilter(e.target.value)}
+                placeholder="Filter app or publisher..."
+              />
+            </div>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Application</th>
+                    <th>Publisher</th>
+                    <th>Version</th>
+                    <th>Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {softwareList
+                    .filter((s) => {
+                      const q = softwareFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        s.name.toLowerCase().includes(q) ||
+                        (s.publisher ?? '').toLowerCase().includes(q)
+                      );
+                    })
+                    .slice(0, 80)
+                    .map((s, idx) => (
+                      <tr key={`${s.name}-${s.sourceHive}-${idx}`}>
+                        <td><strong>{s.name}</strong></td>
+                        <td>{s.publisher ?? 'Unknown'}</td>
+                        <td>{s.version ?? '—'}</td>
+                        <td>{s.sourceHive}</td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>

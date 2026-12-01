@@ -114,3 +114,41 @@ Test IDs are planned identifiers, not test results. Each links the feature accep
 | E09-F04 | S7 | Independent lab evidence and approval | TC-E09-F04 |
 
 The feature-level crosswalk supersedes epic-level dependency inheritance for planning. Detailed acceptance and status remain in the feature table and acceptance matrix.
+
+## Sprint 08–12 Extension Crosswalk (`E10`–`E14`)
+
+See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for detailed acceptance criteria and test cases. Live verification statuses are updated as each sprint passes its gate.
+
+| Feature | Sprint | Dependencies | Verification Target | Current Status |
+|---|---|---|---|---|
+| E10-F01 | S8 | Local Ollama loopback runtime | TC-E10-F01 | VERIFIED |
+| E10-F02 | S8 | E10-F01 (`/api/tags`, `/api/ps`, `OLLAMA_MODELS`) | TC-E10-F02 | VERIFIED |
+| E10-F03 | S8 | E10-F02 (streaming NDJSON `/api/chat` + cancel) | TC-E10-F03 | VERIFIED |
+| E10-F04 | S8 | E10-F02 (opt-in `/api/pull` + 2 GiB disk check) | TC-E10-F04 | VERIFIED |
+| E10-F05 | S8 | E10-F02 (opt-in Cloud chat & `ollama signin` guidance) | TC-E10-F05 | VERIFIED |
+| E10-F06 | S8 | E10-F01 (`/api/show` compatibility & single stream lock) | TC-E10-F06 | VERIFIED |
+| E11-F01 | S9 | Clean Crayon UI (`AssistantDock`) | TC-E11-F01 | VERIFIED |
+| E11-F02 | S9 | E10-F01, EN/ID intent schema & fallback | TC-E11-F02 | VERIFIED |
+| E11-F03 | S9 | E11-F02, typed scan service commands | TC-E11-F03 | VERIFIED |
+| E11-F04 | S9 | E11-F02, maintenance & update confirmation | TC-E11-F04 | VERIFIED |
+| E11-F05 | S9 | E11-F03, truthful status/report queries | TC-E11-F05 | VERIFIED |
+| E11-F06 | S9 | Security policy & prompt-injection guard | TC-E11-F06 | VERIFIED |
+| E11-F07 | S9 | Suggested chips, confirmation cards & history UX | TC-E11-F07 | VERIFIED |
+| E12-F01 | S10 | 10-repository SHA/SPDX/code audit | TC-E12-F01 | VERIFIED |
+| E12-F02 | S10 | SQLite v3 + SHA-256 + Authenticode baseline | TC-E12-F02 | VERIFIED |
+| E12-F03 | S10 | Service fs watch + alert-only synthetic canary | TC-E12-F03 | VERIFIED |
+| E12-F04 | S10 | Bounded PE parser + `WinVerifyTrust`/Catalog | TC-E12-F04 | VERIFIED |
+| E12-F05 | S10 | SQLite v3 cross-engine threat correlation | TC-E12-F05 | VERIFIED |
+| E12-F06 | S10 | Deferral of Sigma/Suricata/ML/kernel drivers | TC-E12-F06 | VERIFIED |
+| E13-F01 | S11 | Win32 Recycle Bin & opt-in browser `Cache_Data` | TC-E13-F01 | VERIFIED |
+| E13-F02 | S11 | Storage analyzer reparse/access-denied/hidden counts | TC-E13-F02 | VERIFIED |
+| E13-F03 | S11 | Startup impact hint + reversible Win32 toggle | TC-E13-F03 | VERIFIED |
+| E13-F04 | S11 | Win32 CPU/RAM + DXGI GPU/VRAM (`Temp=Unknown`) | TC-E13-F04 | VERIFIED |
+| E13-F05 | S11 | Publisher-enriched software inventory (read-only) | TC-E13-F05 | VERIFIED |
+| E13-F06 | S11 | UI & Assistant maintenance API parity | TC-E13-F06 | VERIFIED |
+| E14-F01 | S12 | FigCraft v2 + WCAG AA Clean Crayon audit | TC-E14-F01 | VERIFIED |
+| E14-F02 | S12 | Native Windows runtime + E10–E13 regression | TC-E14-F02 | VERIFIED |
+| E14-F03 | S12 | Prompt injection, SSRF, IPC & permission review | TC-E14-F03 | VERIFIED |
+| E14-F04 | S12 | RTX 2060 latency + concurrent scan benchmarks | TC-E14-F04 | VERIFIED |
+| E14-F05 | S12 | Signed NSIS/MSI + clean VM install/upgrade | TC-E14-F05 | BLOCKED |
+| E14-F06 | S12 | SPDX SBOM, SHA-256 & Revision 14 evidence | TC-E14-F06 | VERIFIED |

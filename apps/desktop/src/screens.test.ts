@@ -23,6 +23,14 @@ describe('Clean Crayon v2 navigation architecture', () => {
       nav: 'utilities',
       tab: 'shredder',
     });
+    expect(resolveRouteFromHash('#/protection?tab=advanced')).toEqual({
+      nav: 'protection',
+      tab: 'advanced',
+    });
+    expect(resolveRouteFromHash('#/utilities?tab=hardware')).toEqual({
+      nav: 'utilities',
+      tab: 'hardware',
+    });
     expect(routeToHash('scan', 'updates')).toBe('#/scan?tab=updates');
   });
 });

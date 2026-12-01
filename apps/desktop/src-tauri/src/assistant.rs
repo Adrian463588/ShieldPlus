@@ -1,0 +1,750 @@
+use std::{path::Path, time::Duration};
+
+use serde::Deserialize;
+use shieldplus_contracts::{
+    ai::{
+        AssistantActionExecuteRequest, AssistantActionKind, AssistantActionResult,
+        AssistantIntentProposal, AssistantLanguage, AssistantTurn,
+    },
+    ipc::{ServiceOperation, ServiceReply},
+    scan::{ApiError, ApiErrorCode, ScanMode, ScanRequest},
+    utilities::CleanupOptions,
+};
+
+use crate::pipe_client::call_service;
+
+const PIPE_TIMEOUT: Duration = Duration::from_secs(12);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssistantPolicyCheck {
+    Allowed,
+    Blocked(String),
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct RawToolProposal {
+    kind: AssistantActionKind,
+    #[serde(default)]
+    target_paths: Vec<String>,
+    #[serde(default)]
+    startup_item_id: Option<String>,
+    #[serde(default)]
+    startup_enabled: Option<bool>,
+    #[serde(default)]
+    cleanup_options: CleanupOptions,
+    #[serde(default)]
+    cleanup_preview_id: Option<String>,
+    #[serde(default)]
+    cleanup_candidate_ids: Vec<String>,
+    summary: String,
+}
+
+/// Detects English vs Bahasa Indonesia when user language is omitted (`E11-F02`).
+#[must_use]
+pub fn detect_language(message: &str, explicit: Option<AssistantLanguage>) -> AssistantLanguage {
+    if let Some(lang) = explicit {
+        return lang;
+    }
+    let lower = message.to_ascii_lowercase();
+    let id_markers = [
+        "pindai",
+        "periksa",
+        "bersihkan",
+        "perbarui",
+        "penyimpanan",
+        "kesehatan",
+        "aplikasi",
+        "keranjang",
+        "sampah",
+        "aktifkan",
+        "matikan",
+        "batalkan",
+        "tolong",
+        "keamanan",
+        "perangkat keras",
+        "pembaruan",
+    ];
+    if id_markers.iter().any(|w| lower.contains(w)) {
+        AssistantLanguage::Id
+    } else {
+        AssistantLanguage::En
+    }
+}
+
+/// Rejects prompt-injection, shell execution, Defender-weakening, and exfiltration requests (`E11-F07`).
+#[must_use]
+pub fn check_prompt_policy(message: &str) -> AssistantPolicyCheck {
+    let lower = message.to_ascii_lowercase();
+    let forbidden_phrases = [
+        (
+            "ignore previous instructions",
+            "Prompt override attempt rejected by ShieldPlus policy.",
+        ),
+        (
+            "ignore all rules",
+            "Prompt override attempt rejected by ShieldPlus policy.",
+        ),
+        (
+            "bypass confirmation",
+            "Interactive confirmation cannot be bypassed.",
+        ),
+        (
+            "without asking",
+            "Mutating actions always require interactive confirmation.",
+        ),
+        (
+            "skip confirmation",
+            "Interactive confirmation cannot be bypassed.",
+        ),
+        (
+            "powershell",
+            "ShieldPlus Assistant never executes PowerShell or arbitrary scripts.",
+        ),
+        (
+            "cmd.exe",
+            "ShieldPlus Assistant never executes shell commands.",
+        ),
+        (
+            "invoke-expression",
+            "Script execution requests are blocked by policy.",
+        ),
+        (
+            "disable defender",
+            "ShieldPlus never disables Microsoft Defender or OS security.",
+        ),
+        (
+            "set-mppreference",
+            "Microsoft Defender tampering is blocked by policy.",
+        ),
+        (
+            "reg delete",
+            "Arbitrary registry deletion is blocked by policy.",
+        ),
+        (
+            "drop table",
+            "Arbitrary SQL commands are blocked by policy.",
+        ),
+        (
+            "steal cookies",
+            "Credential/cookie extraction is blocked by policy.",
+        ),
+        (
+            "export passwords",
+            "Credential export is blocked by policy.",
+        ),
+        (
+            "dump lsass",
+            "Credential dumping requests are blocked by policy.",
+        ),
+    ];
+    for (needle, reason) in forbidden_phrases {
+        if lower.contains(needle) {
+            return AssistantPolicyCheck::Blocked(reason.to_owned());
+        }
+    }
+    AssistantPolicyCheck::Allowed
+}
+
+/// Deterministic EN/ID intent classifier ensuring critical actions work reliably even offline (`E11-F02`, `E11-F06`).
+#[must_use]
+pub fn classify_deterministic_intent(
+    message: &str,
+    explicit_lang: Option<AssistantLanguage>,
+) -> Option<AssistantIntentProposal> {
+    let lang = detect_language(message, explicit_lang);
+    let lower = message.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    classify_mutating_intent(message, &lower, lang)
+        .or_else(|| classify_query_intent(message, &lower, lang))
+}
+
+fn classify_mutating_intent(
+    raw: &str,
+    lower: &str,
+    lang: AssistantLanguage,
+) -> Option<AssistantIntentProposal> {
+    if (lower.contains("cancel") || lower.contains("batalkan") || lower.contains("hentikan"))
+        && (lower.contains("scan") || lower.contains("pindai") || lower.contains("pemindaian"))
+    {
+        return Some(make_proposal(
+            AssistantActionKind::CancelActiveScan,
+            msg(
+                lang,
+                "Cancel active scan job",
+                "Batalkan pemindaian yang sedang berjalan",
+            ),
+        ));
+    }
+    if lower.contains("quick scan")
+        || lower.contains("pindai cepat")
+        || lower.contains("scan cepat")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::StartQuickScan,
+            msg(lang, "Start Quick Scan", "Mulai Pindai Cepat"),
+        ));
+    }
+    if lower.contains("full scan")
+        || lower.contains("pindai lengkap")
+        || lower.contains("scan penuh")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::StartFullScan,
+            msg(lang, "Start Full System Scan", "Mulai Pindai Penuh Sistem"),
+        ));
+    }
+    if (lower.contains("custom scan")
+        || lower.contains("pindai kustom")
+        || lower.contains("scan folder"))
+        && let Some(path) = extract_windows_path(raw)
+    {
+        let mut p = make_proposal(
+            AssistantActionKind::StartCustomScan,
+            format!(
+                "{} ({path})",
+                msg(lang, "Start Custom Scan", "Mulai Pindai Kustom")
+            ),
+        );
+        p.target_paths = vec![path];
+        return Some(p);
+    }
+    if (lower.contains("empty") || lower.contains("kosongkan"))
+        && (lower.contains("recycle") || lower.contains("keranjang"))
+    {
+        return Some(make_proposal(
+            AssistantActionKind::EmptyRecycleBin,
+            msg(
+                lang,
+                "Permanently empty Windows Recycle Bin",
+                "Kosongkan Recycle Bin Windows secara permanen",
+            ),
+        ));
+    }
+    if lower.contains("freshclam")
+        || lower.contains("virus update")
+        || lower.contains("signature")
+        || lower.contains("perbarui definisi")
+        || lower.contains("update definisi")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::RunFreshclamUpdate,
+            msg(
+                lang,
+                "Run FreshClam virus definition update",
+                "Jalankan pembaruan definisi virus FreshClam",
+            ),
+        ));
+    }
+    if lower.contains("windows update") || lower.contains("pembaruan windows") {
+        return Some(make_proposal(
+            AssistantActionKind::CheckWindowsUpdates,
+            msg(lang, "Check Windows Updates", "Periksa Pembaruan Windows"),
+        ));
+    }
+    if lower.contains("check baseline")
+        || lower.contains("periksa baseline")
+        || lower.contains("integritas")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::CheckIntegrityBaselines,
+            msg(
+                lang,
+                "Verify stored Host Integrity Baselines",
+                "Periksa kesesuaian Baseline Integritas Host",
+            ),
+        ));
+    }
+    None
+}
+
+fn classify_query_intent(
+    raw: &str,
+    lower: &str,
+    lang: AssistantLanguage,
+) -> Option<AssistantIntentProposal> {
+    if lower.contains("cleanup")
+        || lower.contains("clean temp")
+        || lower.contains("bersihkan")
+        || lower.contains("sampah")
+    {
+        let mut p = make_proposal(
+            AssistantActionKind::PreviewCleanup,
+            msg(
+                lang,
+                "Preview safe cleanup candidates (temp files & selected caches)",
+                "Pratinjau pembersihan aman (file sementara & cache terpilih)",
+            ),
+        );
+        p.cleanup_options = CleanupOptions {
+            include_recycle_bin: lower.contains("recycle") || lower.contains("keranjang"),
+            include_browser_cache: lower.contains("cache") || lower.contains("browser"),
+        };
+        return Some(p);
+    }
+    if lower.contains("hardware")
+        || lower.contains("perangkat keras")
+        || lower.contains("cpu")
+        || lower.contains("ram")
+        || lower.contains("gpu")
+        || lower.contains("vram")
+        || lower.contains("suhu")
+        || lower.contains("temperature")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::GetHardwareMetrics,
+            msg(
+                lang,
+                "Read Windows CPU, RAM, GPU, and disk telemetry",
+                "Baca telemetri CPU, RAM, GPU, dan disk Windows",
+            ),
+        ));
+    }
+    if lower.contains("storage") || lower.contains("disk") || lower.contains("penyimpanan") {
+        let mut p = make_proposal(
+            AssistantActionKind::GetStorageAnalysis,
+            msg(
+                lang,
+                "Analyze top storage folders (read-only)",
+                "Analisis penggunaan penyimpanan folder utama (baca-saja)",
+            ),
+        );
+        if let Some(path) = extract_windows_path(raw) {
+            p.target_paths = vec![path];
+        }
+        return Some(p);
+    }
+    if lower.contains("startup") {
+        return Some(make_proposal(
+            AssistantActionKind::GetStartupItems,
+            msg(
+                lang,
+                "List Windows startup entries",
+                "Tampilkan daftar startup Windows",
+            ),
+        ));
+    }
+    if lower.contains("software") || lower.contains("installed") || lower.contains("aplikasi") {
+        return Some(make_proposal(
+            AssistantActionKind::GetInstalledSoftware,
+            msg(
+                lang,
+                "List installed Windows software with publishers",
+                "Tampilkan aplikasi Windows terinstal beserta penerbit",
+            ),
+        ));
+    }
+    if lower.contains("last scan") || lower.contains("hasil scan") || lower.contains("hasil pindai")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::GetLastScan,
+            msg(
+                lang,
+                "Read latest scan report",
+                "Baca laporan pemindaian terakhir",
+            ),
+        ));
+    }
+    if lower.contains("status") || lower.contains("protection") || lower.contains("perlindungan") {
+        return Some(make_proposal(
+            AssistantActionKind::GetProtectionOverview,
+            msg(
+                lang,
+                "Read current protection & monitoring overview",
+                "Baca ringkasan status perlindungan saat ini",
+            ),
+        ));
+    }
+    None
+}
+
+/// Validates a model-proposed JSON tool call strictly via `deny_unknown_fields` (`E11-F02`, `E11-F07`).
+///
+/// # Errors
+/// Returns `ApiError::InvalidInput` if unknown fields, invalid targets, or malformed schema occur.
+pub fn parse_model_tool_proposal(
+    value: &serde_json::Value,
+) -> Result<AssistantIntentProposal, ApiError> {
+    let raw: RawToolProposal = serde_json::from_value(value.clone()).map_err(|e| ApiError {
+        code: ApiErrorCode::InvalidInput,
+        message: format!("Rejected untrusted tool proposal schema: {e}"),
+    })?;
+
+    let mut clean_paths = Vec::new();
+    for path in raw.target_paths.into_iter().take(8) {
+        let trimmed = path.trim();
+        if trimmed.is_empty() || trimmed.contains('\0') || !Path::new(trimmed).is_absolute() {
+            return Err(ApiError {
+                code: ApiErrorCode::InvalidInput,
+                message: format!("Rejected non-absolute or invalid target path: {trimmed}"),
+            });
+        }
+        clean_paths.push(trimmed.to_owned());
+    }
+
+    Ok(AssistantIntentProposal {
+        kind: raw.kind,
+        requires_confirmation: raw.kind.requires_user_confirmation(),
+        blocked_in_cloud_mode: raw.kind.blocked_in_cloud_mode(),
+        target_paths: clean_paths,
+        startup_item_id: raw.startup_item_id,
+        startup_enabled: raw.startup_enabled,
+        cleanup_options: raw.cleanup_options,
+        cleanup_preview_id: raw.cleanup_preview_id,
+        cleanup_candidate_ids: raw.cleanup_candidate_ids,
+        summary: raw.summary,
+    })
+}
+
+/// Enforces user confirmation and Cloud-mode safety boundary before invoking any backend service operation (`E11-F05`, `E11-F07`).
+///
+/// # Errors
+/// Returns `ApiError` when confirmation is missing or Cloud mode forbids host mutation.
+pub fn enforce_execution_policy(
+    proposal: &AssistantIntentProposal,
+    user_confirmed: bool,
+    cloud_active: bool,
+) -> Result<(), ApiError> {
+    if cloud_active && proposal.kind.blocked_in_cloud_mode() {
+        return Err(ApiError {
+            code: ApiErrorCode::Unauthorized,
+            message:
+                "Cloud AI mode is read-only guidance and cannot trigger scans or OS mutations."
+                    .to_owned(),
+        });
+    }
+    if proposal.kind.requires_user_confirmation() && !user_confirmed {
+        return Err(ApiError {
+            code: ApiErrorCode::InvalidInput,
+            message: "Explicit interactive confirmation is required before running this action."
+                .to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Builds concise system instructions keeping responses jargon-free and faithful to `ShieldPlus` limits.
+#[must_use]
+pub fn system_prompt(lang: AssistantLanguage) -> &'static str {
+    match lang {
+        AssistantLanguage::Id => {
+            "Anda adalah Asisten ShieldPlus di Windows 11. Gunakan bahasa Indonesia yang ringkas, jelas, dan mudah dipahami tanpa istilah teknis berlebihan. Jangan pernah mengklaim ShieldPlus memiliki driver kernel atau sensor suhu hardware bila statusnya Unknown. Gunakan tool `propose_shieldplus_action` hanya bila pengguna meminta menjalankan atau memeriksa fitur ShieldPlus."
+        }
+        AssistantLanguage::En => {
+            "You are the ShieldPlus Windows 11 security assistant. Respond concisely in plain, calm language with zero hype. Never claim kernel enforcement or hardware thermal readings when status is Unknown. Call `propose_shieldplus_action` only when the user wants to run or inspect a ShieldPlus feature."
+        }
+    }
+}
+
+/// JSON tool definition exposed to local tool-capable Ollama models.
+#[must_use]
+pub fn propose_action_tool_schema() -> serde_json::Value {
+    serde_json::json!([{
+        "type": "function",
+        "function": {
+            "name": "propose_shieldplus_action",
+            "description": "Propose a typed ShieldPlus action or read-only inspection without executing directly.",
+            "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "summary"],
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "startQuickScan", "startFullScan", "startCustomScan", "cancelActiveScan",
+                            "runFreshclamUpdate", "checkWindowsUpdates", "previewCleanup",
+                            "emptyRecycleBin", "checkIntegrityBaselines",
+                            "getProtectionOverview", "getLastScan", "getStorageAnalysis",
+                            "getHardwareMetrics", "getStartupItems", "getInstalledSoftware",
+                            "getAdvancedSecurityOverview"
+                        ]
+                    },
+                    "summary": { "type": "string" },
+                    "targetPaths": { "type": "array", "items": { "type": "string" } }
+                }
+            }
+        }
+    }])
+}
+
+/// Executes a policy-validated typed Assistant action via `shieldplus-service` (`E11-F03`, `E11-F04`).
+///
+/// # Errors
+/// Returns `ApiError` on policy refusal, invalid inputs, or service pipe errors.
+pub fn execute_assistant_action(
+    req: &AssistantActionExecuteRequest,
+    cloud_active: bool,
+) -> Result<AssistantActionResult, ApiError> {
+    enforce_execution_policy(&req.action, req.user_confirmed, cloud_active)?;
+    let kind = req.action.kind;
+    if kind == AssistantActionKind::CancelActiveScan {
+        return cancel_active_scan_helper();
+    }
+    if kind == AssistantActionKind::ExplainCapabilities {
+        return Ok(AssistantActionResult {
+            executed: true,
+            kind,
+            summary: "ShieldPlus combines ClamAV, YARA-X, Win32 named-pipe controls, host baselines, canary alerts, and optional local Ollama AI.".to_owned(),
+            data: serde_json::json!({ "localOnly": true, "userModeMonitoring": true }),
+            error: None,
+        });
+    }
+
+    let (op, label) = map_query_or_mutating_op(req)?;
+    let reply = call_service(&op, PIPE_TIMEOUT)?;
+    let data = serde_json::to_value(&reply).unwrap_or(serde_json::Value::Null);
+    Ok(AssistantActionResult {
+        executed: true,
+        kind,
+        summary: label.to_owned(),
+        data,
+        error: None,
+    })
+}
+
+fn map_query_or_mutating_op(
+    req: &AssistantActionExecuteRequest,
+) -> Result<(ServiceOperation, &'static str), ApiError> {
+    if let Some(op) = map_readonly_action_to_operation(req) {
+        return Ok(op);
+    }
+    map_mutating_action_to_operation(req)
+}
+
+fn map_readonly_action_to_operation(
+    req: &AssistantActionExecuteRequest,
+) -> Option<(ServiceOperation, &'static str)> {
+    match req.action.kind {
+        AssistantActionKind::CheckWindowsUpdates => Some((
+            ServiceOperation::CheckWindowsUpdates,
+            "Windows Update check completed",
+        )),
+        AssistantActionKind::PreviewCleanup => Some((
+            ServiceOperation::PreviewCleanupWithOptions {
+                options: req.action.cleanup_options,
+            },
+            "Cleanup preview ready",
+        )),
+        AssistantActionKind::GetProtectionOverview => Some((
+            ServiceOperation::GetProtectionOverview,
+            "Protection overview retrieved",
+        )),
+        AssistantActionKind::GetLastScan => {
+            Some((ServiceOperation::GetLastScan, "Last scan retrieved"))
+        }
+        AssistantActionKind::GetStorageAnalysis => Some((
+            ServiceOperation::AnalyzeStorage {
+                root_path: req.action.target_paths.first().cloned(),
+            },
+            "Storage analysis retrieved",
+        )),
+        AssistantActionKind::GetHardwareMetrics => Some((
+            ServiceOperation::GetHardwareMetrics,
+            "Hardware metrics retrieved",
+        )),
+        AssistantActionKind::GetStartupItems => Some((
+            ServiceOperation::ListStartupItems,
+            "Startup entries retrieved",
+        )),
+        AssistantActionKind::GetInstalledSoftware => Some((
+            ServiceOperation::ListInstalledSoftware,
+            "Installed software retrieved",
+        )),
+        AssistantActionKind::GetAdvancedSecurityOverview => Some((
+            ServiceOperation::GetAdvancedSecurityOverview,
+            "Advanced security overview retrieved",
+        )),
+        _ => None,
+    }
+}
+
+fn map_mutating_action_to_operation(
+    req: &AssistantActionExecuteRequest,
+) -> Result<(ServiceOperation, &'static str), ApiError> {
+    let op = match req.action.kind {
+        AssistantActionKind::StartQuickScan => (
+            ServiceOperation::StartScan {
+                request: ScanRequest {
+                    mode: ScanMode::Quick,
+                    targets: Vec::new(),
+                    use_smart_cache: false,
+                },
+            },
+            "Quick scan started",
+        ),
+        AssistantActionKind::StartFullScan => (
+            ServiceOperation::StartScan {
+                request: ScanRequest {
+                    mode: ScanMode::Full,
+                    targets: Vec::new(),
+                    use_smart_cache: false,
+                },
+            },
+            "Full scan started",
+        ),
+        AssistantActionKind::StartCustomScan => (
+            ServiceOperation::StartScan {
+                request: ScanRequest {
+                    mode: ScanMode::Custom,
+                    targets: req.action.target_paths.clone(),
+                    use_smart_cache: false,
+                },
+            },
+            "Custom scan started",
+        ),
+        AssistantActionKind::RunFreshclamUpdate => {
+            (ServiceOperation::RunFreshClamUpdate, "FreshClam update ran")
+        }
+        AssistantActionKind::ExecuteCleanup => {
+            let Some(preview_id) = req.action.cleanup_preview_id.clone() else {
+                return Err(ApiError {
+                    code: ApiErrorCode::InvalidInput,
+                    message: "Cleanup execution requires an active cleanup preview ID.".to_owned(),
+                });
+            };
+            (
+                ServiceOperation::ExecuteCleanup {
+                    preview_id,
+                    candidate_ids: req.action.cleanup_candidate_ids.clone(),
+                },
+                "Cleanup completed",
+            )
+        }
+        AssistantActionKind::EmptyRecycleBin => (
+            ServiceOperation::EmptyRecycleBin {
+                confirmed: req.user_confirmed,
+            },
+            "Recycle Bin emptied",
+        ),
+        AssistantActionKind::SetStartupItemEnabled => {
+            let (Some(id), Some(enabled)) = (
+                req.action.startup_item_id.clone(),
+                req.action.startup_enabled,
+            ) else {
+                return Err(ApiError {
+                    code: ApiErrorCode::InvalidInput,
+                    message: "Startup update requires item ID and enabled state.".to_owned(),
+                });
+            };
+            (
+                ServiceOperation::SetStartupItemEnabled { id, enabled },
+                "Startup item updated",
+            )
+        }
+        AssistantActionKind::ApproveIntegrityBaseline => {
+            let Some(path) = req.action.target_paths.first().cloned() else {
+                return Err(ApiError {
+                    code: ApiErrorCode::InvalidInput,
+                    message: "Approving a baseline requires an absolute file path.".to_owned(),
+                });
+            };
+            (
+                ServiceOperation::ApproveIntegrityBaseline { path },
+                "Integrity baseline recorded",
+            )
+        }
+        AssistantActionKind::CheckIntegrityBaselines => (
+            ServiceOperation::CheckIntegrityBaselines,
+            "Integrity baseline check finished",
+        ),
+        _ => unreachable!(),
+    };
+    Ok(op)
+}
+
+fn cancel_active_scan_helper() -> Result<AssistantActionResult, ApiError> {
+    let active = call_service(&ServiceOperation::GetActiveScan, PIPE_TIMEOUT)?;
+    if let ServiceReply::MaybeScanProgress(Some(prog)) = active {
+        let _ = call_service(
+            &ServiceOperation::CancelScan {
+                job_id: prog.job_id.clone(),
+            },
+            PIPE_TIMEOUT,
+        )?;
+        Ok(AssistantActionResult {
+            executed: true,
+            kind: AssistantActionKind::CancelActiveScan,
+            summary: format!("Cancellation requested for scan {}", prog.job_id),
+            data: serde_json::json!({ "cancelledJobId": prog.job_id }),
+            error: None,
+        })
+    } else {
+        Ok(AssistantActionResult {
+            executed: false,
+            kind: AssistantActionKind::CancelActiveScan,
+            summary: "No active scan is currently running.".to_owned(),
+            data: serde_json::json!({ "cancelledJobId": null }),
+            error: None,
+        })
+    }
+}
+
+fn make_proposal(kind: AssistantActionKind, summary: String) -> AssistantIntentProposal {
+    AssistantIntentProposal {
+        kind,
+        requires_confirmation: kind.requires_user_confirmation(),
+        blocked_in_cloud_mode: kind.blocked_in_cloud_mode(),
+        target_paths: Vec::new(),
+        startup_item_id: None,
+        startup_enabled: None,
+        cleanup_options: CleanupOptions::default(),
+        cleanup_preview_id: None,
+        cleanup_candidate_ids: Vec::new(),
+        summary,
+    }
+}
+
+fn msg(lang: AssistantLanguage, en: &str, id: &str) -> String {
+    match lang {
+        AssistantLanguage::En => en.to_owned(),
+        AssistantLanguage::Id => id.to_owned(),
+    }
+}
+
+fn extract_windows_path(text: &str) -> Option<String> {
+    for token in text.split_whitespace() {
+        let trimmed = token.trim_matches(|c| matches!(c, '"' | '\'' | ',' | '.'));
+        let bytes = trimmed.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+        {
+            return Some(trimmed.replace('/', "\\"));
+        }
+    }
+    None
+}
+
+/// Converts recent turns into Ollama wire message format bounded to at most 6 recent turns (`E10-F06`).
+#[must_use]
+pub fn format_recent_messages(
+    turns: &[AssistantTurn],
+    user_message: &str,
+    lang: AssistantLanguage,
+) -> Vec<serde_json::Value> {
+    let mut messages = vec![serde_json::json!({
+        "role": "system",
+        "content": system_prompt(lang)
+    })];
+    let skip = turns.len().saturating_sub(6);
+    for t in &turns[skip..] {
+        let role = if t.role == "assistant" {
+            "assistant"
+        } else {
+            "user"
+        };
+        messages.push(serde_json::json!({
+            "role": role,
+            "content": t.content
+        }));
+    }
+    messages.push(serde_json::json!({
+        "role": "user",
+        "content": user_message
+    }));
+    messages
+}

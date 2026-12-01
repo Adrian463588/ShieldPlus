@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -8,6 +8,11 @@ use std::{
 };
 
 use shieldplus_contracts::{
+    ai::{
+        AssistantActionExecuteRequest, AssistantActionResult, AssistantChatRequest,
+        AssistantLanguage, AssistantStreamEvent, OllamaCloudState, OllamaDiscoveryStatus,
+        OllamaInstallState, OllamaModelCompatibility, OllamaPullProgress, OllamaPullRequest,
+    },
     ipc::{
         ActivityEventsPage, AppSettings, DiagnosticsSnapshot, NotificationItem, ServiceOperation,
         ServiceReply, SettingsPatch,
@@ -22,14 +27,27 @@ use shieldplus_contracts::{
         RestoreConflictPolicy, RuntimeStatus, ScanHistoryPage, ScanMode, ScanProgress, ScanReport,
         ScanRequest, UpdateChannel, UpdateStatusOverview,
     },
+    security_intel::{AdvancedSecurityOverview, IntegrityBaselineEntry, StaticPeInspection},
     utilities::{
-        CleanupOutcome, CleanupPreview, DriverInventoryItem, ShredOutcome, ShredPreview,
-        StartupItem, StorageAnalysis, WindowsUpdateReport,
+        CleanupOptions, CleanupOutcome, CleanupPreview, DriverInventoryItem, HardwareMetrics,
+        RecycleBinOutcome, ShredOutcome, ShredPreview, SoftwareInventoryItem, StartupItem,
+        StorageAnalysis, WindowsUpdateReport,
     },
 };
 use tauri::{State, ipc::Channel};
+use uuid::Uuid;
 
-use crate::pipe_client::{call_service, disconnected_runtime_status, start_local_session_service};
+use crate::{
+    assistant::{
+        AssistantPolicyCheck, check_prompt_policy, classify_deterministic_intent, detect_language,
+        execute_assistant_action,
+    },
+    ollama::{
+        ChatStreamParams, discover_ollama_at, probe_cloud_model_at, resolve_loopback_endpoint,
+        stream_ollama_chat_at, stream_pull_model_at,
+    },
+    pipe_client::{call_service, disconnected_runtime_status, start_local_session_service},
+};
 
 const STANDARD_TIMEOUT: Duration = Duration::from_secs(4);
 const LONG_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,6 +55,8 @@ const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct AppState {
     pending_scan_target: Mutex<Option<String>>,
     pub close_to_tray: AtomicBool,
+    pub ai_active: Arc<AtomicBool>,
+    pub ai_cancel: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 impl AppState {
@@ -45,7 +65,17 @@ impl AppState {
         Self {
             pending_scan_target: Mutex::new(initial_scan_target),
             close_to_tray: AtomicBool::new(true),
+            ai_active: Arc::new(AtomicBool::new(false)),
+            ai_cancel: Arc::new(Mutex::new(None)),
         }
+    }
+}
+
+struct AiFlightGuard(Arc<AtomicBool>);
+
+impl Drop for AiFlightGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
     }
 }
 
@@ -957,4 +987,401 @@ pub async fn get_diagnostics() -> Result<DiagnosticsSnapshot, ApiError> {
         },
     )
     .await
+}
+
+#[tauri::command]
+pub async fn get_advanced_security_overview() -> Result<AdvancedSecurityOverview, ApiError> {
+    rpc(
+        ServiceOperation::GetAdvancedSecurityOverview,
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::AdvancedSecurityOverview(ov) => Some(*ov),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn approve_integrity_baseline(
+    path: String,
+) -> Result<Vec<IntegrityBaselineEntry>, ApiError> {
+    rpc(
+        ServiceOperation::ApproveIntegrityBaseline { path },
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::IntegrityBaselines(list) => Some(list),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn remove_integrity_baseline(
+    id: String,
+) -> Result<Vec<IntegrityBaselineEntry>, ApiError> {
+    rpc(
+        ServiceOperation::RemoveIntegrityBaseline { id },
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::IntegrityBaselines(list) => Some(list),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn check_integrity_baselines() -> Result<Vec<IntegrityBaselineEntry>, ApiError> {
+    rpc(
+        ServiceOperation::CheckIntegrityBaselines,
+        LONG_TIMEOUT,
+        |r| match r {
+            ServiceReply::IntegrityBaselines(list) => Some(list),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn configure_canary_dir(
+    directory: Option<String>,
+    enabled: bool,
+) -> Result<AdvancedSecurityOverview, ApiError> {
+    rpc(
+        ServiceOperation::ConfigureCanaryDir { directory, enabled },
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::AdvancedSecurityOverview(ov) => Some(*ov),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn inspect_file_static(path: String) -> Result<StaticPeInspection, ApiError> {
+    rpc(
+        ServiceOperation::InspectFileStatic { path },
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::StaticPeInspection(info) => Some(info),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn preview_cleanup_with_options(
+    options: CleanupOptions,
+) -> Result<CleanupPreview, ApiError> {
+    rpc(
+        ServiceOperation::PreviewCleanupWithOptions { options },
+        LONG_TIMEOUT,
+        |r| match r {
+            ServiceReply::CleanupPreview(p) => Some(p),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn empty_recycle_bin(confirmed: bool) -> Result<RecycleBinOutcome, ApiError> {
+    rpc(
+        ServiceOperation::EmptyRecycleBin { confirmed },
+        LONG_TIMEOUT,
+        |r| match r {
+            ServiceReply::RecycleBinOutcome(o) => Some(o),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn get_hardware_metrics() -> Result<HardwareMetrics, ApiError> {
+    rpc(
+        ServiceOperation::GetHardwareMetrics,
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::HardwareMetrics(m) => Some(m),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn list_installed_software() -> Result<Vec<SoftwareInventoryItem>, ApiError> {
+    rpc(
+        ServiceOperation::ListInstalledSoftware,
+        LONG_TIMEOUT,
+        |r| match r {
+            ServiceReply::SoftwareInventory(list) => Some(list),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn ollama_discover(cloud_enabled: bool) -> Result<OllamaDiscoveryStatus, ApiError> {
+    let endpoint = resolve_loopback_endpoint(None)?;
+    Ok(discover_ollama_at(&endpoint, cloud_enabled).await)
+}
+
+#[tauri::command]
+pub async fn ollama_probe_cloud(
+    model: String,
+    allow_cloud: bool,
+) -> Result<(OllamaCloudState, String), ApiError> {
+    let endpoint = resolve_loopback_endpoint(None)?;
+    Ok(probe_cloud_model_at(&endpoint, &model, allow_cloud).await)
+}
+
+#[tauri::command]
+pub async fn ollama_pull_model(
+    state: State<'_, AppState>,
+    request: OllamaPullRequest,
+    on_progress: Channel<OllamaPullProgress>,
+) -> Result<(), ApiError> {
+    if state
+        .ai_active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(api_err(
+            ApiErrorCode::Busy,
+            "Another AI operation or download is already active.",
+        ));
+    }
+    let _flight = AiFlightGuard(Arc::clone(&state.ai_active));
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.ai_cancel.lock() {
+        *guard = Some(Arc::clone(&cancel));
+    }
+    let endpoint = resolve_loopback_endpoint(None)?;
+    stream_pull_model_at(&endpoint, &request, &cancel, |prog| {
+        let _ = on_progress.send(prog);
+    })
+    .await
+}
+
+#[tauri::command]
+#[allow(clippy::needless_pass_by_value)]
+pub fn ollama_cancel_active(state: State<'_, AppState>) {
+    if let Ok(guard) = state.ai_cancel.lock()
+        && let Some(token) = guard.as_ref()
+    {
+        token.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_lines)]
+pub async fn assistant_chat(
+    state: State<'_, AppState>,
+    request: AssistantChatRequest,
+    on_event: Channel<AssistantStreamEvent>,
+) -> Result<AssistantStreamEvent, ApiError> {
+    let session_id = format!("ai-{}", Uuid::new_v4());
+    let lang = detect_language(&request.message, request.language);
+
+    if let AssistantPolicyCheck::Blocked(reason) = check_prompt_policy(&request.message) {
+        let blocked = AssistantStreamEvent {
+            session_id,
+            token_delta: Some(reason.clone()),
+            done: true,
+            proposed_action: None,
+            fallback_notice: None,
+            policy_blocked_reason: Some(reason),
+            latency_ms: Some(0),
+            used_model: None,
+            used_cloud: false,
+        };
+        let _ = on_event.send(blocked.clone());
+        return Ok(blocked);
+    }
+
+    if state
+        .ai_active
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(api_err(
+            ApiErrorCode::Busy,
+            "An AI request is already active. Wait for completion or cancel it.",
+        ));
+    }
+    let _flight = AiFlightGuard(Arc::clone(&state.ai_active));
+    let cancel = Arc::new(AtomicBool::new(false));
+    if let Ok(mut guard) = state.ai_cancel.lock() {
+        *guard = Some(Arc::clone(&cancel));
+    }
+
+    let deterministic = classify_deterministic_intent(&request.message, Some(lang));
+    let endpoint = resolve_loopback_endpoint(None)?;
+    let discovery = discover_ollama_at(&endpoint, request.allow_cloud).await;
+
+    if discovery.install_state != OllamaInstallState::Healthy {
+        let notice = match lang {
+            AssistantLanguage::Id => {
+                "Ollama tidak berjalan di latar belakang. Menggunakan pencocokan perintah aman lokal ShieldPlus."
+            }
+            AssistantLanguage::En => {
+                "Ollama is not running on localhost. Using ShieldPlus local safe intent matching."
+            }
+        };
+        let reply_text = if let Some(ref prop) = deterministic {
+            prop.summary.clone()
+        } else {
+            match lang {
+                AssistantLanguage::Id => "Nyalakan Ollama di Windows untuk percakapan AI lokal, atau ketik perintah cepat seperti 'Pindai cepat' atau 'Bersihkan file sementara'.".to_owned(),
+                AssistantLanguage::En => "Start Ollama on Windows for local AI conversation, or ask directly for actions like 'Quick scan', 'Preview cleanup', or 'Hardware telemetry'.".to_owned(),
+            }
+        };
+        let ev = AssistantStreamEvent {
+            session_id,
+            token_delta: Some(reply_text),
+            done: true,
+            proposed_action: deterministic,
+            fallback_notice: Some(notice.to_owned()),
+            policy_blocked_reason: None,
+            latency_ms: Some(0),
+            used_model: None,
+            used_cloud: false,
+        };
+        let _ = on_event.send(ev.clone());
+        return Ok(ev);
+    }
+
+    let chosen_model = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or(discovery.active_model.clone())
+        .unwrap_or_else(|| discovery.recommended_default_model.clone());
+
+    let cloud_entry = discovery
+        .cloud_models
+        .iter()
+        .find(|m| m.name == chosen_model);
+    let is_cloud = cloud_entry.is_some()
+        || chosen_model.ends_with(":cloud")
+        || chosen_model.contains("-cloud");
+    if is_cloud && !request.allow_cloud {
+        let reason = "Cloud models are opt-in only. Enable Cloud AI mode in Settings to ask cloud models for chat guidance.".to_owned();
+        let blocked = AssistantStreamEvent {
+            session_id,
+            token_delta: Some(reason.clone()),
+            done: true,
+            proposed_action: None,
+            fallback_notice: None,
+            policy_blocked_reason: Some(reason),
+            latency_ms: Some(0),
+            used_model: Some(chosen_model),
+            used_cloud: false,
+        };
+        let _ = on_event.send(blocked.clone());
+        return Ok(blocked);
+    }
+
+    let local_info = discovery
+        .local_models
+        .iter()
+        .find(|m| m.name == chosen_model);
+    let allow_tools = !is_cloud
+        && local_info
+            .is_some_and(|m| m.compatibility != OllamaModelCompatibility::NoToolCallingWarning);
+
+    let mut fallback_notice = None;
+    let stream_res = stream_ollama_chat_at(
+        &ChatStreamParams {
+            endpoint: &endpoint,
+            model: &chosen_model,
+            user_message: &request.message,
+            language: lang,
+            max_context_tokens: request.max_context_tokens.unwrap_or(3072),
+            allow_tools,
+            recent_turns: &request.recent_turns,
+            cancel: &cancel,
+        },
+        |delta| {
+            let _ = on_event.send(AssistantStreamEvent {
+                session_id: session_id.clone(),
+                token_delta: Some(delta.to_owned()),
+                done: false,
+                proposed_action: None,
+                fallback_notice: None,
+                policy_blocked_reason: None,
+                latency_ms: None,
+                used_model: Some(chosen_model.clone()),
+                used_cloud: is_cloud,
+            });
+        },
+    )
+    .await;
+
+    let (proposed_action, latency_ms, extra_delta) = match stream_res {
+        Ok(outcome) => {
+            let action = deterministic.or(outcome.proposed_action);
+            let fallback_text = (outcome.full_text.trim().is_empty())
+                .then(|| action.as_ref().map(|a| a.summary.clone()))
+                .flatten();
+            (action, Some(outcome.latency_ms), fallback_text)
+        }
+        Err(err) => {
+            if let Some(prop) = deterministic {
+                fallback_notice = Some(format!(
+                    "Model stream degraded ({}); using deterministic intent card.",
+                    err.message
+                ));
+                (Some(prop.clone()), Some(0), Some(prop.summary))
+            } else {
+                return Err(err);
+            }
+        }
+    };
+
+    let mut policy_blocked_reason = None;
+    let final_action = match proposed_action {
+        Some(prop) if is_cloud && prop.blocked_in_cloud_mode => {
+            policy_blocked_reason = Some(
+                "Cloud model mode cannot execute scans or system mutations; switch to a local Ollama model like gemma4:e2b."
+                    .to_owned(),
+            );
+            None
+        }
+        other => other,
+    };
+
+    let final_event = AssistantStreamEvent {
+        session_id,
+        token_delta: extra_delta,
+        done: true,
+        proposed_action: final_action,
+        fallback_notice,
+        policy_blocked_reason,
+        latency_ms,
+        used_model: Some(chosen_model),
+        used_cloud: is_cloud,
+    };
+    let _ = on_event.send(final_event.clone());
+    Ok(final_event)
+}
+
+#[tauri::command]
+pub async fn assistant_execute_action(
+    request: AssistantActionExecuteRequest,
+    cloud_active: bool,
+) -> Result<AssistantActionResult, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || execute_assistant_action(&request, cloud_active))
+        .await
+        .map_err(|_| api_err(ApiErrorCode::Internal, "Assistant action executor failed."))?
 }

@@ -4,6 +4,7 @@ import {
   getLastScan,
   getRuntimeStatus,
   listNotifications,
+  ollamaDiscover,
   readableApiError,
   startLocalSession,
   startScan,
@@ -14,6 +15,7 @@ import {
   type ScanProgress,
   type ScanReport,
 } from './api';
+import { AssistantDock } from './components/AssistantDock';
 import { BellIcon, BrandCrayonMark, NavIcon } from './components/Icons';
 import { PRIMARY_NAV, resolveRouteFromHash, routeToHash, type NavId } from './screens';
 import { ActivityView } from './views/ActivityView';
@@ -66,6 +68,32 @@ export function App() {
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [aiModel, setAiModel] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('shieldplus-ai-model');
+    } catch {
+      return null;
+    }
+  });
+  const [allowCloud, setAllowCloud] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('shieldplus-ai-cloud') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [ollamaHealthy, setOllamaHealthy] = useState(false);
+
+  const handleAiConfigChange = useCallback((model: string | null, nextCloud: boolean) => {
+    setAiModel(model);
+    setAllowCloud(nextCloud);
+    try {
+      if (model) localStorage.setItem('shieldplus-ai-model', model);
+      localStorage.setItem('shieldplus-ai-cloud', String(nextCloud));
+    } catch {
+      /* ignore storage errors */
+    }
+  }, []);
 
   const connected =
     isDesktopRuntime &&
@@ -83,6 +111,12 @@ export function App() {
     try {
       const status = await getRuntimeStatus();
       setRuntimeStatus(status);
+      void ollamaDiscover(allowCloud)
+        .then((ol) => {
+          setOllamaHealthy(ol.installState === 'healthy');
+          if (!aiModel && ol.activeModel) setAiModel(ol.activeModel);
+        })
+        .catch(() => setOllamaHealthy(false));
       if (
         status.serviceConnection === 'scmRunning' ||
         status.serviceConnection === 'localSession'
@@ -97,7 +131,7 @@ export function App() {
     } catch (reason) {
       setGlobalError(readableApiError(reason, 'Unable to reach desktop service status.'));
     }
-  }, [isDesktopRuntime]);
+  }, [isDesktopRuntime, allowCloud, aiModel]);
 
   useEffect(() => {
     const sync = () => setRoute(resolveRouteFromHash(window.location.hash));
@@ -345,12 +379,24 @@ export function App() {
               connected={connected}
               theme={theme}
               language={language}
+              selectedModel={aiModel}
+              allowCloud={allowCloud}
               onThemeChange={setTheme}
               onLanguageChange={setLanguage}
+              onAiConfigChange={handleAiConfigChange}
             />
           ) : null}
         </main>
       </div>
+
+      <AssistantDock
+        language={language}
+        selectedModel={aiModel}
+        allowCloud={allowCloud}
+        ollamaHealthy={ollamaHealthy}
+        onNavigate={navigate}
+        onRefreshStatus={() => void refreshBackend()}
+      />
 
       <footer className="app-footer">
         <span>ShieldPlus</span>

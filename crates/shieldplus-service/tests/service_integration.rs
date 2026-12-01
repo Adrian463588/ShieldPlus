@@ -356,3 +356,120 @@ fn network_privacy_and_shredder_work_via_pipe() {
 
     host.shutdown();
 }
+
+#[test]
+fn sprint10_and_11_security_and_maintenance_ops_work_via_pipe() {
+    use shieldplus_contracts::{
+        security_intel::{CanaryStatus, IntegrityBaselineStatus, SignatureTrustStatus},
+        utilities::CleanupOptions,
+    };
+
+    let data_dir = TempDir::new().expect("data dir");
+    let work_dir = TempDir::new().expect("work dir");
+    let canary_dir = work_dir.path().join("canary_fixture");
+    fs::create_dir_all(&canary_dir).expect("create canary fixture");
+    let sample_bin = work_dir.path().join("sample_tool.txt");
+    fs::write(&sample_bin, b"baseline-v1").expect("write fixture");
+
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    let ServiceReply::IntegrityBaselines(bases) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::ApproveIntegrityBaseline {
+            path: sample_bin.to_string_lossy().into_owned(),
+        },
+    )
+    .expect("approve baseline") else {
+        panic!("expected IntegrityBaselines");
+    };
+    assert_eq!(bases.len(), 1);
+    assert_eq!(bases[0].status, IntegrityBaselineStatus::Healthy);
+
+    // Tamper fixture -> integrity check must detect hash modification cleanly.
+    fs::write(&sample_bin, b"tampered-v2").expect("tamper fixture");
+    let ServiceReply::IntegrityBaselines(checked) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::CheckIntegrityBaselines,
+    )
+    .expect("check baselines") else {
+        panic!("expected checked baselines");
+    };
+    assert_eq!(checked[0].status, IntegrityBaselineStatus::ModifiedHash);
+
+    let ServiceReply::StaticPeInspection(pe) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::InspectFileStatic {
+            path: r"C:\Windows\System32\notepad.exe".to_owned(),
+        },
+    )
+    .expect("inspect notepad") else {
+        panic!("expected StaticPeInspection");
+    };
+    assert!(pe.is_pe);
+    assert_eq!(pe.signature_status, SignatureTrustStatus::Verified);
+
+    let ServiceReply::AdvancedSecurityOverview(sec) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::ConfigureCanaryDir {
+            directory: Some(canary_dir.to_string_lossy().into_owned()),
+            enabled: true,
+        },
+    )
+    .expect("arm canary") else {
+        panic!("expected AdvancedSecurityOverview");
+    };
+    assert_eq!(sec.canary.status, CanaryStatus::ArmedAlertOnly);
+    assert_eq!(sec.repo_audits.len(), 10);
+
+    // Unconfirmed EmptyRecycleBin must be rejected by auth guard.
+    let err = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::EmptyRecycleBin { confirmed: false },
+    )
+    .expect_err("unconfirmed empty recycle bin must fail");
+    assert_eq!(err.code, ApiErrorCode::InvalidInput);
+
+    let ServiceReply::CleanupPreview(preview) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::PreviewCleanupWithOptions {
+            options: CleanupOptions {
+                include_recycle_bin: true,
+                include_browser_cache: false,
+            },
+        },
+    )
+    .expect("preview cleanup with options") else {
+        panic!("expected CleanupPreview");
+    };
+    assert!(preview.recycle_bin.is_some());
+
+    let ServiceReply::HardwareMetrics(hw) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetHardwareMetrics,
+    )
+    .expect("hardware metrics") else {
+        panic!("expected HardwareMetrics");
+    };
+    assert!(hw.memory_total_bytes > 0);
+
+    let ServiceReply::SoftwareInventory(sw) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(5),
+        ServiceOperation::ListInstalledSoftware,
+    )
+    .expect("installed software") else {
+        panic!("expected SoftwareInventory");
+    };
+    assert_ne!(sw.len(), 0);
+
+    host.shutdown();
+}

@@ -2,11 +2,13 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
+pub mod ai;
 pub mod ipc;
 pub mod network;
 pub mod privacy;
 pub mod protection;
 pub mod scan;
+pub mod security_intel;
 pub mod utilities;
 
 #[cfg(test)]

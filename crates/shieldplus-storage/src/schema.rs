@@ -1,6 +1,6 @@
 use rusqlite::Transaction;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 2;
+pub const CURRENT_SCHEMA_VERSION: i64 = 3;
 
 /// Applies schema migrations inside an active `IMMEDIATE` SQLite transaction.
 pub(crate) fn apply_migrations(tx: &Transaction<'_>, current: i64) -> rusqlite::Result<()> {
@@ -9,6 +9,9 @@ pub(crate) fn apply_migrations(tx: &Transaction<'_>, current: i64) -> rusqlite::
     }
     if current < 2 {
         migrate_v2(tx)?;
+    }
+    if current < 3 {
+        migrate_v3(tx)?;
     }
     Ok(())
 }
@@ -235,5 +238,47 @@ fn migrate_v2(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             );
 
             PRAGMA user_version = 2;",
+    )
+}
+
+fn migrate_v3(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS integrity_baseline (
+                id TEXT PRIMARY KEY NOT NULL,
+                path TEXT NOT NULL UNIQUE,
+                sha256 TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                signature_status TEXT NOT NULL,
+                publisher TEXT,
+                status TEXT NOT NULL,
+                approved_at INTEGER NOT NULL,
+                last_checked_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS canary_state (
+                id TEXT PRIMARY KEY NOT NULL,
+                enabled INTEGER NOT NULL CHECK(enabled IN (0, 1)),
+                directory TEXT,
+                canary_files_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                last_event_unix INTEGER,
+                last_event_detail TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS correlated_threat (
+                id TEXT PRIMARY KEY NOT NULL,
+                dedup_key TEXT NOT NULL UNIQUE,
+                subject_path TEXT NOT NULL,
+                sha256 TEXT,
+                engines_json TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                hit_count INTEGER NOT NULL CHECK(hit_count >= 1),
+                first_seen_unix INTEGER NOT NULL,
+                last_seen_unix INTEGER NOT NULL,
+                summary TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_correlated_last_seen ON correlated_threat(last_seen_unix DESC);
+
+            PRAGMA user_version = 3;",
     )
 }

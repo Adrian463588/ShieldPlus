@@ -12,6 +12,7 @@ use crate::{auth::authorize_operation, state::ServiceContext};
 pub mod network_privacy_ops;
 pub mod protection_ops;
 pub mod scan_ops;
+pub mod security_ops;
 pub mod utilities_ops;
 
 /// Enforces caller authorization and dispatches one typed `ServiceOperation`.
@@ -71,8 +72,17 @@ pub fn dispatch_operation(
         | ServiceOperation::GetPrivacyOverview
         | ServiceOperation::SetParentalPolicy { .. } => network_privacy_ops::handle(ctx, op),
 
+        ServiceOperation::GetAdvancedSecurityOverview
+        | ServiceOperation::ApproveIntegrityBaseline { .. }
+        | ServiceOperation::RemoveIntegrityBaseline { .. }
+        | ServiceOperation::CheckIntegrityBaselines
+        | ServiceOperation::ConfigureCanaryDir { .. }
+        | ServiceOperation::InspectFileStatic { .. } => security_ops::handle(ctx, op),
+
         ServiceOperation::PreviewCleanup
+        | ServiceOperation::PreviewCleanupWithOptions { .. }
         | ServiceOperation::ExecuteCleanup { .. }
+        | ServiceOperation::EmptyRecycleBin { .. }
         | ServiceOperation::AnalyzeStorage { .. }
         | ServiceOperation::ListStartupItems
         | ServiceOperation::SetStartupItemEnabled { .. }
@@ -80,6 +90,8 @@ pub fn dispatch_operation(
         | ServiceOperation::ExecuteShred { .. }
         | ServiceOperation::CheckWindowsUpdates
         | ServiceOperation::ListDrivers
+        | ServiceOperation::GetHardwareMetrics
+        | ServiceOperation::ListInstalledSoftware
         | ServiceOperation::ListActivityEvents { .. }
         | ServiceOperation::ExportActivityEvents { .. }
         | ServiceOperation::ListNotifications

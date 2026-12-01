@@ -435,6 +435,7 @@ impl ServiceContext {
         if let Err(err) = self.storage.save_scan_report(&report, now) {
             self.record_error(&format!("Failed saving scan report {job_id}: {err}"));
         }
+        self.record_report_correlations(&report, now);
 
         if let Ok(settings) = self.storage.get_settings()
             && settings.auto_quarantine
@@ -480,6 +481,23 @@ impl ServiceContext {
             *guard = None;
         }
         report
+    }
+
+    fn record_report_correlations(&self, report: &ScanReport, now: u64) {
+        for finding in &report.findings {
+            let eng = match finding.engine {
+                shieldplus_contracts::scan::ScanEngine::ClamAv => "clamAv",
+                shieldplus_contracts::scan::ScanEngine::YaraX => "yaraX",
+            };
+            let _ = self.storage.record_correlated_finding(
+                &finding.path,
+                finding.sha256.as_deref(),
+                eng,
+                &finding.signature,
+                "high",
+                now,
+            );
+        }
     }
 
     fn auto_quarantine_findings(&self, report: &ScanReport) {

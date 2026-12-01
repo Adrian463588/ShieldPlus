@@ -12,14 +12,19 @@ use shieldplus_contracts::{
     ipc::{ServiceOperation, ServiceReply},
     scan::{ApiError, ApiErrorCode},
     utilities::{
-        CleanupCandidate, CleanupCategory, CleanupOutcome, CleanupPreview, ShredMediaKind,
-        ShredOutcome, ShredPreview, ShredPreviewItem, StorageAnalysis, StorageEntry,
+        CleanupCandidate, CleanupCategory, CleanupOptions, CleanupOutcome, CleanupPreview,
+        ShredMediaKind, ShredOutcome, ShredPreview, ShredPreviewItem, StorageAnalysis,
+        StorageEntry,
     },
 };
 use shieldplus_storage::redact_sensitive_paths;
 use shieldplus_windows::{
-    fs::{detect_media_kind, is_reparse_point, query_disk_space},
-    system::{list_drivers, list_startup_items, query_windows_updates, set_startup_item_enabled},
+    fs::{detect_media_kind, is_hidden_file, is_reparse_point, query_disk_space},
+    system::{
+        empty_recycle_bin, list_drivers, list_startup_items, query_hardware_metrics,
+        query_recycle_bin, query_windows_updates, read_installed_software_detailed,
+        set_startup_item_enabled,
+    },
 };
 use uuid::Uuid;
 
@@ -36,11 +41,17 @@ const MIN_TEMP_AGE_SECONDS: u64 = 60;
 /// Returns `ApiError` on invalid paths, expired previews, revision conflicts, or I/O failures.
 pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<ServiceReply, ApiError> {
     match op {
-        ServiceOperation::PreviewCleanup => Ok(preview_cleanup(ctx)),
+        ServiceOperation::PreviewCleanup => {
+            Ok(preview_cleanup_with_options(ctx, CleanupOptions::default()))
+        }
+        ServiceOperation::PreviewCleanupWithOptions { options } => {
+            Ok(preview_cleanup_with_options(ctx, options))
+        }
         ServiceOperation::ExecuteCleanup {
             preview_id,
             candidate_ids,
         } => execute_cleanup(ctx, &preview_id, &candidate_ids),
+        ServiceOperation::EmptyRecycleBin { confirmed: true } => execute_empty_recycle_bin(ctx),
         ServiceOperation::AnalyzeStorage { root_path } => analyze_storage(root_path),
         ServiceOperation::ListStartupItems => Ok(ServiceReply::StartupItems(list_startup_items())),
         ServiceOperation::SetStartupItemEnabled { id, enabled } => {
@@ -62,6 +73,12 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
             Ok(ServiceReply::WindowsUpdates(query_windows_updates()))
         }
         ServiceOperation::ListDrivers => Ok(ServiceReply::Drivers(list_drivers(128))),
+        ServiceOperation::GetHardwareMetrics => {
+            Ok(ServiceReply::HardwareMetrics(query_hardware_metrics()))
+        }
+        ServiceOperation::ListInstalledSoftware => Ok(ServiceReply::SoftwareInventory(
+            read_installed_software_detailed(),
+        )),
         ServiceOperation::ListActivityEvents { category, page } => {
             let page_res = ctx
                 .storage
@@ -104,7 +121,7 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
     }
 }
 
-fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
+fn preview_cleanup_with_options(ctx: &ServiceContext, options: CleanupOptions) -> ServiceReply {
     let mut locations: Vec<(CleanupCategory, PathBuf, &str)> = Vec::new();
     let mut seen_dirs = HashSet::new();
 
@@ -127,6 +144,26 @@ fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
                 dumps,
                 "Local application crash dump files.",
             ));
+        }
+        if options.include_browser_cache {
+            for (sub, label) in [
+                (
+                    r"Microsoft\Edge\User Data\Default\Cache\Cache_Data",
+                    "Microsoft Edge HTTP disk cache only (passwords, cookies, and sessions excluded).",
+                ),
+                (
+                    r"Google\Chrome\User Data\Default\Cache\Cache_Data",
+                    "Google Chrome HTTP disk cache only (passwords, cookies, and sessions excluded).",
+                ),
+            ] {
+                let cache_dir = local_base.join(sub);
+                if cache_dir.is_dir()
+                    && !is_reparse_point(&cache_dir)
+                    && seen_dirs.insert(cache_dir.to_string_lossy().to_ascii_lowercase())
+                {
+                    locations.push((CleanupCategory::BrowserCache, cache_dir, label));
+                }
+            }
         }
     }
 
@@ -157,12 +194,14 @@ fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
         path_map.insert(id, files);
     }
 
+    let recycle_bin = options.include_recycle_bin.then(query_recycle_bin);
     let preview = CleanupPreview {
         preview_id: format!("prev-clean-{}", Uuid::new_v4()),
         created_at_unix_seconds: now_unix,
         total_bytes,
         skipped_count,
         candidates,
+        recycle_bin,
     };
 
     if let Ok(mut guard) = ctx.previews.lock() {
@@ -175,6 +214,18 @@ fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
         );
     }
     ServiceReply::CleanupPreview(preview)
+}
+
+fn execute_empty_recycle_bin(ctx: &ServiceContext) -> Result<ServiceReply, ApiError> {
+    let outcome = empty_recycle_bin().map_err(|msg| ApiError {
+        code: ApiErrorCode::Internal,
+        message: msg,
+    })?;
+    let _ = ctx
+        .storage
+        .record_maintenance_job("recycle_bin", &outcome.note, outcome.freed_bytes);
+    ctx.log_event("utilities", "info", "Recycle Bin emptied", &outcome.note);
+    Ok(ServiceReply::RecycleBinOutcome(outcome))
 }
 
 fn execute_cleanup(
@@ -270,28 +321,46 @@ fn analyze_storage(root_path: Option<String>) -> Result<ServiceReply, ApiError> 
     let (total_bytes, free_bytes) = query_disk_space(&root).unwrap_or((0, 0));
     let mut entries = Vec::new();
     let mut measured_bytes = 0_u64;
+    let mut hidden_count = 0_u64;
+    let mut access_denied_count = 0_u64;
+    let mut skipped_reparse_count = 0_u64;
 
-    if let Ok(read) = fs::read_dir(&root) {
-        for entry in read.flatten().take(48) {
-            let path = entry.path();
-            if is_reparse_point(&path) {
-                continue;
+    match fs::read_dir(&root) {
+        Ok(read) => {
+            for item in read.take(48) {
+                let Ok(entry) = item else {
+                    access_denied_count += 1;
+                    continue;
+                };
+                let path = entry.path();
+                if is_reparse_point(&path) {
+                    skipped_reparse_count += 1;
+                    continue;
+                }
+                let is_hidden = is_hidden_file(&path);
+                if is_hidden {
+                    hidden_count += 1;
+                }
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let is_dir = path.is_dir();
+                let (size_bytes, item_count) = if is_dir {
+                    measure_bounded_dir(&path, 3, MAX_SCAN_ENTRIES_PER_DIR)
+                } else {
+                    (fs::metadata(&path).map_or(0, |m| m.len()), 1)
+                };
+                measured_bytes = measured_bytes.saturating_add(size_bytes);
+                entries.push(StorageEntry {
+                    path: path.to_string_lossy().into_owned(),
+                    name,
+                    size_bytes,
+                    is_dir,
+                    item_count,
+                    is_hidden,
+                });
             }
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let is_dir = path.is_dir();
-            let (size_bytes, item_count) = if is_dir {
-                measure_bounded_dir(&path, 3, MAX_SCAN_ENTRIES_PER_DIR)
-            } else {
-                (fs::metadata(&path).map_or(0, |m| m.len()), 1)
-            };
-            measured_bytes = measured_bytes.saturating_add(size_bytes);
-            entries.push(StorageEntry {
-                path: path.to_string_lossy().into_owned(),
-                name,
-                size_bytes,
-                is_dir,
-                item_count,
-            });
+        }
+        Err(_) => {
+            access_denied_count += 1;
         }
     }
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.size_bytes));
@@ -303,7 +372,11 @@ fn analyze_storage(root_path: Option<String>) -> Result<ServiceReply, ApiError> 
         free_bytes,
         measured_bytes,
         top_entries: entries,
-        bounded_note: "Top-level directory sampling is bounded per folder without locking or modifying user files.".to_owned(),
+        bounded_note: "Top-level directory sampling is bounded per folder, skips reparse links, and surfaces hidden/access-denied counts read-only.".to_owned(),
+        hidden_count,
+        access_denied_count,
+        skipped_reparse_count,
+        cancelled: false,
     }))
 }
 

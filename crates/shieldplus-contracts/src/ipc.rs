@@ -14,9 +14,11 @@ use crate::{
         RestoreConflictPolicy, RuntimeStatus, ScanHistoryPage, ScanProgress, ScanReport,
         ScanRequest, UpdateChannel, UpdateStatusOverview,
     },
+    security_intel::{AdvancedSecurityOverview, IntegrityBaselineEntry, StaticPeInspection},
     utilities::{
-        CleanupOutcome, CleanupPreview, DriverInventoryItem, ShredOutcome, ShredPreview,
-        StartupItem, StorageAnalysis, WindowsUpdateReport,
+        CleanupOptions, CleanupOutcome, CleanupPreview, DriverInventoryItem, HardwareMetrics,
+        RecycleBinOutcome, ShredOutcome, ShredPreview, SoftwareInventoryItem, StartupItem,
+        StorageAnalysis, WindowsUpdateReport,
     },
 };
 
@@ -194,6 +196,29 @@ pub enum ServiceOperation {
         expected_revision: u64,
     },
     GetDiagnostics,
+    GetAdvancedSecurityOverview,
+    ApproveIntegrityBaseline {
+        path: String,
+    },
+    RemoveIntegrityBaseline {
+        id: String,
+    },
+    CheckIntegrityBaselines,
+    ConfigureCanaryDir {
+        directory: Option<String>,
+        enabled: bool,
+    },
+    InspectFileStatic {
+        path: String,
+    },
+    PreviewCleanupWithOptions {
+        options: CleanupOptions,
+    },
+    EmptyRecycleBin {
+        confirmed: bool,
+    },
+    GetHardwareMetrics,
+    ListInstalledSoftware,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +256,12 @@ pub enum ServiceReply {
     Notifications(Vec<NotificationItem>),
     Settings(AppSettings),
     Diagnostics(DiagnosticsSnapshot),
+    AdvancedSecurityOverview(Box<AdvancedSecurityOverview>),
+    IntegrityBaselines(Vec<IntegrityBaselineEntry>),
+    StaticPeInspection(StaticPeInspection),
+    RecycleBinOutcome(RecycleBinOutcome),
+    HardwareMetrics(HardwareMetrics),
+    SoftwareInventory(Vec<SoftwareInventoryItem>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
