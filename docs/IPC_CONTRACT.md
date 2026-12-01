@@ -25,3 +25,17 @@ Authenticated scan commands, ownership and event subscriptions still require the
 
 ## Revision 02 alignment
 Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.
+
+## Sprint 08–12 desktop commands
+
+| Command | Output and limits |
+|---|---|
+| `get_ollama_inventory` | Discovered version, installation hint and eligible model metadata. |
+| `chat_with_ollama` | Bounded streamed text and at most one typed, parameterless suggestion. One active request per desktop process. Cloud consent is per message. |
+| `cancel_ollama_chat` | Cancels a matching active request ID. |
+| `assistant_shortcut` | Maps a bounded bilingual shortcut to a suggestion. Never dispatches it. |
+| `inspect_local_file` | Read-only SHA-256, bounded PE header metadata and offline embedded Authenticode status. Local fixed drive, 64 MiB file limit. |
+| `get_device_sample` | One Windows CPU, memory and local capacity sample, with unavailable values explicit. |
+| `get_software_inventory` | Up to 512 installed desktop app metadata records. |
+
+These commands are desktop-only. Suggestions route to the existing service authorization and confirmation paths. The named-pipe protocol and schema remain on their existing versions.

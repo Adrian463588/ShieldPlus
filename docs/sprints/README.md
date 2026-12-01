@@ -15,6 +15,15 @@ Start with the corresponding execution prompt and PRD. Read root AGENTS.md, the 
 | 5 | E07 Privacy, Vulnerability & Advanced Security | E05 DNS/browser dan E06 telemetry memiliki status capability yang jelas; signed feed pipeline tersedia. | Privacy dan vulnerability findings memiliki bukti/coverage; unsupported advanced features tidak aktif dan tidak diklaim. |
 | 6 | E08 System Optimizer, Shredder, Windows & Driver Update | Service authorization, action journal, update verification dan UI confirmation pattern stabil. | Maintenance actions terbukti aman pada fixtures; WUA/driver real installation hanya VERIFIED bila benar-benar diuji. |
 | 7 | E09 Production Hardening, Assurance & Release | Semua P0 sprint sebelumnya diverifikasi; backlog residual risk disetujui; signing/independent review tersedia atau release dibatasi. | Release candidate passes mandatory gates; public publishing only after approval; standalone status remains BLOCKED unless separate assurance gate passes. |
+| [8](Sprint_08/PRD_SPRINT_08.md) | E10 Ollama | Existing desktop and local runtime. | Verify model discovery, inference, consent and resource limits. |
+| [9](Sprint_09/PRD_SPRINT_09.md) | E11 Assistant actions | Typed model and service boundaries. | Verify actual operations and user confirmation. |
+| [10](Sprint_10/PRD_SPRINT_10.md) | E12 Defensive detection | Actual scanner and reference inventory. | Verify evidence integrity, provenance and applicable detection coverage. |
+| [11](Sprint_11/PRD_SPRINT_11.md) | E13 Maintenance | Existing utility and read-only Windows adapter boundaries. | Verify actual data, preview scope and approved operations. |
+| [12](Sprint_12/PRD_SPRINT_12.md) | E14 Release | Applicable regression and security gates. | Validate native Windows packaging, lifecycle, signing and approval. |
+
+Current verification and outstanding gates for Sprints 8–12 are recorded in [Revision 14](../../revisions/Revision_14/ACCEPTANCE.md). The sprint PRDs describe targets and prerequisites.
+
+The Sprint 8–12 planning references are the [master prompt](MASTER_PROMPT.md), [reference inventory](REPOSITORY_GAP.md) and [toolchain research](TOOLCHAIN_RESEARCH.md).
 
 ## Release decision
 - P0 failure, critical security issue, unresolved data-loss risk, unverified installer or missing required signature → no public production release.

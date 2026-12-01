@@ -114,3 +114,5 @@ Test IDs are planned identifiers, not test results. Each links the feature accep
 | E09-F04 | S7 | Independent lab evidence and approval | TC-E09-F04 |
 
 The feature-level crosswalk supersedes epic-level dependency inheritance for planning. Detailed acceptance and status remain in the feature table and acceptance matrix.
+
+Sprint 08–12 adds E10–E14. See the [sprint PRDs](sprints/README.md) for requirements and [Revision 14](../revisions/Revision_14/ACCEPTANCE.md) for current per-feature evidence and unresolved gates.

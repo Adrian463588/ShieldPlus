@@ -231,3 +231,7 @@ S2 ReadDirectoryChangesW/notify and device notifications with reconciliation; no
 
 ## Failure model
 Engine offline/stale -> degraded, worker crash -> partial job with bounded retry, event overflow -> rescan, IPC unavailable -> disconnected UI, update failure -> known-good generation, firewall failure -> rollback own transaction, DB corruption -> safe recovery/export; no green protection status on unknown. Minifilter fail-open/fail-closed choice requires explicit threat/availability review, bounded timeout and audit; default early release no kernel enforcement.
+
+## Sprint 08–12 desktop extensions
+
+The unprivileged Tauri process hosts the Ollama loopback adapter and streams assistant text to React through a Tauri channel. Trusted UI review connects suggestions to the existing named-pipe service commands. The service never invokes Ollama. Resource samples, software inventory and manual file inspection stay in the desktop user session and add no service persistence. See the [active change](../openspec/changes/sprint-08-12-continuation/design.md).

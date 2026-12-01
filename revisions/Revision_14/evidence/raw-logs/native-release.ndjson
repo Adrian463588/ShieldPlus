@@ -1,0 +1,9 @@
+{"check":"modelPickerRefresh","selectedTagPreserved":true,"eligibleModels":17}
+{"check":"assistantReviewAndRoute","quick":"cancelled before dispatch","custom":"opened trusted target entry"}
+{"check":"readSystemPeMetadata","embeddedSignature":"No embedded signature found"}
+{"check":"deviceAndFileInspection","actualResources":true,"verifiedHash":true,"fileChanged":true}
+{"check":"softwareInventory","entries":512}
+{"check":"cloudUnapproved","refused":true}
+{"check":"realLocalReply","model":"gemma3:1b","firstVisibleMs":74149,"totalMs":74165}
+{"check":"stopLocalStream","cancelled":true}
+{"check":"clearChatAndKeyboardDismiss","passed":true}

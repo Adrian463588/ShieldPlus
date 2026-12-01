@@ -1,0 +1,18 @@
+# Defensive reference audit
+
+Live GitHub API inventory used repository metadata, default-branch HEAD, license and root tree. Each row is tied to a reference snapshot. This is a source layout and licensing triage. Upstream binaries, installers, samples and security tooling were excluded from execution.
+
+| Reference | Snapshot and license | Observation and disposition |
+|---|---|---|
+| [Blade Antivirus](https://github.com/blade391off/Blade-Antivirus/tree/51b457ca3c4afefd3dbbe58a384172047e18cb4a) | 51b457c · GitHub NOASSERTION | CMake, src, yara and database directories. Reuse ShieldPlus scanner pipeline under E01 and resource profiles under E04. Benchmark before changing worker budgets. |
+| [A Better Antivirus](https://github.com/vulnix0x4/a-better-antivirus/tree/d0d5564d7212001fd12f8f99963ff7bb1d17a635) | d0d5564 · MIT | Go cmd, internal, docs and packaging. E06 alerts exist in ShieldPlus. Defer a separate synthetic canary until minimal collection and attribution semantics are approved. |
+| [HydraDragon](https://github.com/HydraDragonAntivirus/HydraDragonAntivirus/tree/21878820b27a2ff3663a9fadcdeabeb46a701cca) | 2187882 · GPL-2.0 metadata | Distinct YARA, firewall and low-level components. Reuse E01 scan workers, add only independent PE/signature inspection under E12. Defer additional engines and low-level components. |
+| [ST-SoftwareTool](https://github.com/SIImole-ofc1/ST-SoftwareTool/tree/8e3674b798acff5745f1225ef119528d94d2acb4) | 8e3674b · NOASSERTION | Python core, UI, privacy, tests and packaging. Read-only E13 hardware and inventory use Windows APIs directly. Reject code incorporation without verified licensing. |
+| [Webroot reference](https://github.com/boxaccount/webroot-secureanywhere-antivirus/tree/3b80c0f35ef79a0f3b8203b2a813559c64903fc4) | 3b80c0f · NOASSERTION | README and website content. E05/E07 browser features stay local. Reject binary or cloud engine dependency. |
+| [SecurityGuard](https://github.com/Ahasun-h/SecurityGuard/tree/12e83b2233d8b90bd4d995acab62f655ae246d00) | 12e83b2 · MIT | JavaScript renderer, docs and build. E12 uses an independent manual SHA-256 baseline with Windows trust metadata. |
+| [KillingTheRats](https://github.com/OCode3546/KillingTheRats/tree/74e1d5d54cc766fa26346caf701e1db33ecba71c) | 74e1d5d · GPL-2.0 metadata | Separate app, core and installer directories. Retain E01–E03 scan and update contracts. Reject substituting the Flutter or ClamAV wrapper architecture. |
+| [G Data Windows Guide](https://github.com/zain-hass/G-Data-Total-Security-Windows-Guide/tree/73228ae9ec3f9f895feabe74ea4f9325417f4770) | 73228ae · NOASSERTION | README and GitHub metadata. Reference for E00/E09 documented setup only. |
+| [PYAS](https://github.com/87owo/PYAS/tree/d2aec13e0ed0461d831fbd8992adf6bdb821b5bc) | d2aec13 · GitHub NOASSERTION; LICENSE.txt present | Engine, Interface and Plugins. E06 already records behavioral signals. Defer additional ML and kernel dependencies pending a measured coverage gap. |
+| [ClamUI](https://github.com/linx-systems/clamui/tree/d42d1d60720e5f6660f52b4f8d489cc6e102b4d7) | d42d1d6 · MIT | Rust workspace with Linux packaging and fuzz tooling. Retain E01–E03 desktop scan and update flow. Use research outcome for error/coverage review only. |
+
+ShieldPlus comparison paths include `crates/shieldplus-scanner/src/pipeline.rs`, `crates/shieldplus-service/src/monitors.rs`, `crates/shieldplus-service/src/handlers/utilities_ops.rs` and the existing desktop views. New file and resource observations are in `crates/shieldplus-windows/src/inspection.rs`, with bounded parser, real hash and device sampling tests. Upstream license labels are inventory evidence and do not establish redistribution rights.

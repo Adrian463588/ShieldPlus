@@ -1,0 +1,11 @@
+# Security review
+
+Review scope covers the changes after d3c81b8. Ollama requests originate in the user-session desktop process and are fixed to 127.0.0.1:11434. The client disables proxying and redirects. Chat accepts at most nine messages and 4,096 UTF-8 bytes, two minutes of read inactivity and three minutes total, one active request, 2,048 context tokens, 768 requested output tokens and 256 KiB of stream bytes. Runtime model metadata is checked again at send time. The Ollama process is a separate trust boundary and still controls its own resource and network policy.
+
+Model proposals deserialize to one known action with no additional fields. Only the user confirmation handler calls the existing scan flow, and operations requiring a preview stay on their established screens. Scan paths, cleanup scopes, service grants and security outcomes originate in trusted controls or the existing backend. Cloud requests use the installed Ollama session, require a per-message checkbox, send only the new user text and have no tool list. Prompts and replies remain in desktop memory.
+
+File inspection rejects unsupported paths before accessing them. It walks the existing path from the root, refuses reparse components and opens the final file read-only with a share mode that excludes writers and deletion. It bounds the file length and PE header reads. Authenticode uses Windows cached trust and embedded signature metadata, with a separate status for unavailable trust evidence. The result provides no enforcement or automatic remediation. The current desktop user can change parent directories concurrently. A production integrity monitor would require handle-relative traversal and audited persistent baselines.
+
+Residual release gates include local-provider replacement and egress tests, model prompt and resource contention tests, clean Windows deployment, dependency/SBOM checks and independent security review. GPU temperature, archive coverage, background FIM and Catalog signature coverage remain outside the current implementation.
+
+API references [Ollama chat](https://docs.ollama.com/api/chat), [Ollama model list](https://docs.ollama.com/api/tags), [Tauri channels](https://v2.tauri.app/develop/calling-rust/), [Windows trust flags](https://learn.microsoft.com/en-us/windows/desktop/api/wintrust/ns-wintrust-wintrust_data).
