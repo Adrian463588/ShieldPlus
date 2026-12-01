@@ -17,6 +17,8 @@ fn main() -> tauri::Result<()> {
         .invoke_handler(tauri::generate_handler![
             backend::get_runtime_status,
             backend::get_last_scan,
+            backend::get_scan_history,
+            backend::get_scan_report,
             backend::start_quick_scan,
             backend::cancel_scan
         ])

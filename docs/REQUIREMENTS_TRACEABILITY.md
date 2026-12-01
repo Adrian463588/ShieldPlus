@@ -1,5 +1,7 @@
 # Requirements traceability
 Revision 03 proposed baseline. Product-feature acceptance remains in PRD; this file adds Sprint 0 requirements and a feature-level dependency/test crosswalk. No runtime security implementation is claimed.
+
+Revision 09 adds bounded persisted Quick Scan history listing and lookup under E01-F06. This is implementation evidence only; the full feature row remains `NOT RUN` until cancellation/failure recovery, full IPC/service ownership, export/privacy, and native end-to-end acceptance are verified.
 | Feature ID | Epic | Sprint | Priority | Feature | Legacy mapping (epic-level) | Acceptance | Evidence | Status |
 |---|---|---|---|---|---|---|---|---|
 | E00-F01 | E00 | S1 | P0 | Install & onboarding | OPS-01 REL-01 | Fresh VM install; unavailable engine shown degraded; cancel setup safely | Pending | NOT RUN |

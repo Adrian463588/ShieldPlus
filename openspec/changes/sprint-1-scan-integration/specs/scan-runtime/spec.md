@@ -35,3 +35,29 @@ Quick Scan must inspect the defined risk locations using the installed engine, p
 - When Quick Scan completes
 - Then the item is counted as skipped/error
 - And the overall verdict is not `Clean`.
+
+### Requirement: Persisted Quick Scan history is browsable
+
+The desktop must expose a bounded, newest-first page of terminal Quick Scan metadata from the local SQLite store and retrieve a selected report by its saved job ID. History metadata must include stored status and actual counters. A detection count of zero must not be presented as a clean verdict. An unavailable history store must remain distinct from a failed runtime-health request.
+
+#### Scenario: History has more than one page
+
+- Given more terminal Quick Scan reports exist than the fixed page limit
+- When the desktop requests a page
+- Then the backend returns no more than the fixed page limit
+- And entries are ordered newest-first with a stable tie-break
+- And `hasMore` reflects whether an additional entry exists.
+
+#### Scenario: A saved report is opened
+
+- Given a history entry returned by the backend
+- When the desktop requests its saved job ID
+- Then the backend returns that persisted report or `null` if it no longer exists
+- And the report is loaded through a parameterized query with a bounded ID input.
+
+#### Scenario: History storage is unavailable
+
+- Given runtime health can be read but scan history cannot
+- When the desktop initializes
+- Then the backend bridge remains connected
+- And the history screen reports a recoverable storage error instead of an empty history.

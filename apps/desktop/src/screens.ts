@@ -42,7 +42,7 @@ export const screens: Screen[] = [
   { id: 'driver-update', group: 'Maintenance', title: 'Driver update', summary: 'Review publisher, signature, compatibility, and restart state.', state: 'Not implemented', detail: 'No drivers are changed.' },
   { id: 'updates', group: 'Maintenance', title: 'ShieldPlus updates', summary: 'Review signed application and definition generations.', state: 'Not implemented', detail: 'No updates are downloaded.' },
   { id: 'notifications', group: 'Activity', title: 'Notifications', summary: 'Review priority, source, timestamp, and recovery action.', state: 'Empty', detail: 'No notifications are stored.' },
-  { id: 'activity', group: 'Activity', title: 'Activity history', summary: 'Review local actions with redacted export controls.', state: 'Empty', detail: 'No security activity is recorded.' },
+  { id: 'activity', group: 'Activity', title: 'Activity history', summary: 'Review Quick Scan reports stored on this device.', state: 'Conditional', detail: 'Only local Quick Scan reports are currently recorded; service activity and other security events are unavailable.' },
   { id: 'settings', group: 'Settings', title: 'Settings', summary: 'Choose a local appearance preference.', state: 'Available', detail: 'Only the theme preference is saved by this shell.' },
   { id: 'system-tray', group: 'Settings', title: 'System tray', summary: 'Show truthful state and accessible actions outside the main window.', state: 'Not implemented', detail: 'No background service is running.' },
 ];

@@ -16,5 +16,11 @@ describe('foundation screen inventory', () => {
     const unavailable = screens.filter(({ id }) => ['quick-scan', 'firewall', 'real-time-protection'].includes(id));
     expect(unavailable.every(({ state }) => ['Conditional', 'Not implemented', 'Unsupported'].includes(state))).toBe(true);
   });
+
+  it('describes Activity History as local Quick Scan history only', () => {
+    const activity = screens.find(({ id }) => id === 'activity');
+    expect(activity?.state).toBe('Conditional');
+    expect(activity?.detail).toContain('service activity and other security events are unavailable');
+  });
 });
 

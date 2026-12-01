@@ -51,12 +51,33 @@ export type ScanReport = {
   issues: ScanIssue[];
 };
 
+export type ScanHistoryEntry = {
+  jobId: string;
+  mode: string;
+  status: ScanJobStatus;
+  endedAtUnixSeconds: number;
+  scannedFiles: number;
+  skippedFiles: number;
+  detectedFiles: number;
+  errorFiles: number;
+};
+
+export type ScanHistoryPage = { entries: ScanHistoryEntry[]; page: number; hasMore: boolean };
+
 export function getRuntimeStatus(): Promise<RuntimeStatus> {
   return invoke('get_runtime_status');
 }
 
 export function getLastScan(): Promise<ScanReport | null> {
   return invoke('get_last_scan');
+}
+
+export function getScanHistory(page: number): Promise<ScanHistoryPage> {
+  return invoke('get_scan_history', { page });
+}
+
+export function getScanReport(jobId: string): Promise<ScanReport | null> {
+  return invoke('get_scan_report', { jobId });
 }
 
 export function startQuickScan(onProgress: (progress: ScanProgress) => void): Promise<ScanReport> {

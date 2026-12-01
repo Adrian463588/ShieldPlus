@@ -6,6 +6,8 @@
 - [x] Add versioned SQLite scan-job/result/detection migration and repository tests for the interim unprivileged desktop Quick Scan slice; service ownership remains open.
 - [x] Add typed Tauri runtime/Quick Scan/report/cancel commands and a scan progress channel. (In-process desktop IPC only; no service pipe.)
 - [x] Replace Quick Scan preview with backend health, progress, result, finding, and issue states.
+- [x] Expose bounded newest-first persisted Quick Scan history pages and saved report lookup through typed Tauri commands.
+- [x] Connect Activity History to actual local scan records with loading, empty, error, detail, and browser-preview states; keep runtime health independent from history read failures.
 - [x] Run Windows ClamAV benign fixture and native Tauri Quick Scan; do not use EICAR on the development host.
 - [x] Review scanner changes independently and correct reported stderr, empty-target, environment-root, and probe-timeout issues.
 - [ ] Re-run current-code native cancellation and failure-path scenarios.

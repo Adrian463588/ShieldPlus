@@ -120,6 +120,30 @@ pub struct ScanReport {
     pub issues: Vec<ScanIssue>,
 }
 
+pub const SCAN_HISTORY_PAGE_SIZE: u32 = 25;
+pub const SCAN_HISTORY_MAX_PAGE: u32 = 10_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanHistoryEntry {
+    pub job_id: String,
+    pub mode: String,
+    pub status: ScanJobStatus,
+    pub ended_at_unix_seconds: u64,
+    pub scanned_files: u64,
+    pub skipped_files: u64,
+    pub detected_files: u64,
+    pub error_files: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanHistoryPage {
+    pub entries: Vec<ScanHistoryEntry>,
+    pub page: u32,
+    pub has_more: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ApiErrorCode {
