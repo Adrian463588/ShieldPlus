@@ -33,6 +33,7 @@ export function ScanView({
   activeTab,
   onTabChange,
   initialCustomTarget,
+  initialMode,
   scanPending,
   scanProgress,
   activeReport,
@@ -43,6 +44,7 @@ export function ScanView({
   activeTab?: string;
   onTabChange: (tab: string) => void;
   initialCustomTarget?: string | null;
+  initialMode?: ScanMode;
   scanPending: boolean;
   scanProgress: ScanProgress | null;
   activeReport: ScanReport | null;
@@ -50,7 +52,7 @@ export function ScanView({
   onRunScan: (mode: ScanMode, targets: string[], smartCache: boolean) => void;
 }) {
   const tab = activeTab ?? 'run';
-  const [mode, setMode] = useState<ScanMode>(initialCustomTarget ? 'custom' : 'quick');
+  const [mode, setMode] = useState<ScanMode>(initialMode ?? (initialCustomTarget ? 'custom' : 'quick'));
   const [customPath, setCustomPath] = useState(initialCustomTarget ?? '');
   const [smartCache, setSmartCache] = useState(true);
   const [error, setError] = useState<string | null>(null);

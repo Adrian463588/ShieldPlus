@@ -244,6 +244,35 @@ pub fn read_os_and_installed_software() -> (String, String, Vec<(String, String)
     )
     .unwrap_or_else(|| "Unknown".to_owned());
 
+    let mut apps: Vec<_> = read_installed_software(usize::MAX, false)
+        .into_iter()
+        .map(|app| {
+            (
+                app.name,
+                app.version.unwrap_or_else(|| "Unknown".to_owned()),
+            )
+        })
+        .collect();
+    apps.sort();
+    apps.dedup();
+    (format!("{product_name} {display_version}"), build, apps)
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledSoftware {
+    pub name: String,
+    pub version: Option<String>,
+    pub publisher: Option<String>,
+}
+
+/// Reads uninstall metadata. Unlisted packages and update applicability are outside this inventory.
+#[must_use]
+pub fn installed_software_inventory(limit: usize) -> Vec<InstalledSoftware> {
+    read_installed_software(limit, true)
+}
+
+fn read_installed_software(limit: usize, include_publisher: bool) -> Vec<InstalledSoftware> {
     let mut apps = Vec::new();
     for (hive, path) in [
         (
@@ -259,18 +288,23 @@ pub fn read_os_and_installed_software() -> (String, String, Vec<(String, String)
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
         ),
     ] {
-        for sub in enum_subkeys(hive, path) {
+        for sub in enum_subkeys(hive, path).into_iter().take(limit) {
             let full = format!(r"{path}\{sub}");
             if let Some(name) = read_reg_string(hive, &full, "DisplayName") {
-                let version = read_reg_string(hive, &full, "DisplayVersion")
-                    .unwrap_or_else(|| "Unknown".to_owned());
-                apps.push((name, version));
+                apps.push(InstalledSoftware {
+                    name,
+                    version: read_reg_string(hive, &full, "DisplayVersion"),
+                    publisher: include_publisher
+                        .then(|| read_reg_string(hive, &full, "Publisher"))
+                        .flatten(),
+                });
             }
         }
     }
     apps.sort();
     apps.dedup();
-    (format!("{product_name} {display_version}"), build, apps)
+    apps.truncate(limit);
+    apps
 }
 
 #[repr(C)]

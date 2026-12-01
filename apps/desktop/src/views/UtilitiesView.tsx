@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import {
   analyzeStorage,
   checkWindowsUpdates,
@@ -20,6 +21,7 @@ import {
   type WindowsUpdateReport,
 } from '../api';
 import { formatBytes } from './format';
+import { DeviceInspection } from './DeviceInspection';
 
 export function UtilitiesView({
   connected,
@@ -31,6 +33,7 @@ export function UtilitiesView({
   onTabChange: (tab: string) => void;
 }) {
   const tab = activeTab ?? 'cleanup';
+  const deviceAvailable = isTauri();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -90,13 +93,14 @@ export function UtilitiesView({
     };
   }, [connected, tab, storageData, drivers.length]);
 
-  if (!connected) {
+  if (!connected && !(deviceAvailable && tab === 'device')) {
     return (
       <div className="surface-panel">
         <h2 className="panel-title">Service connection required</h2>
         <p className="muted-note">
           Start the ShieldPlus service from Dashboard to use cleanup preview, storage analysis, startup control, file shredder, and Windows Update checks.
         </p>
+        {deviceAvailable ? <button type="button" className="btn" onClick={() => onTabChange('device')}>Open device inspection</button> : null}
       </div>
     );
   }
@@ -110,6 +114,7 @@ export function UtilitiesView({
           ['startup', 'Startup'],
           ['shredder', 'File shredder'],
           ['updates', 'Windows Update & Drivers'],
+          ...(deviceAvailable ? [['device', 'Device']] : []),
         ].map(([id, label]) => (
           <button
             key={id}
@@ -125,6 +130,7 @@ export function UtilitiesView({
       </div>
 
       {error ? <div className="inline-alert error" role="alert">{error}</div> : null}
+      {deviceAvailable && tab === 'device' ? <DeviceInspection /> : null}
 
       {tab === 'cleanup' ? (
         <section className="surface-panel">

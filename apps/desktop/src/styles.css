@@ -588,6 +588,28 @@ textarea {
   word-break: break-word;
 }
 
+.inspection-hash {
+  overflow-wrap: anywhere;
+}
+
+.app-inventory {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 16rem;
+  overflow: auto;
+  list-style: none;
+  padding: 0;
+}
+
+.app-inventory li {
+  display: grid;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: var(--space-2) 0;
+  overflow-wrap: anywhere;
+}
+
+.app-inventory span { color: var(--muted); }
+
 .row-actions {
   display: flex;
   flex-wrap: wrap;

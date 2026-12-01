@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod device;
+mod ollama;
 mod pipe_client;
 
 use std::sync::atomic::Ordering;
@@ -92,6 +94,8 @@ fn main() -> tauri::Result<()> {
 
     tauri::Builder::default()
         .manage(backend::AppState::new(initial_target))
+        .manage(ollama::Ollama::new())
+        .manage(device::DeviceRequests::default())
         .setup(|app| {
             setup_tray(app)?;
             Ok(())
@@ -106,6 +110,13 @@ fn main() -> tauri::Result<()> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            ollama::get_ollama_inventory,
+            ollama::chat_with_ollama,
+            ollama::cancel_ollama_chat,
+            ollama::assistant_shortcut,
+            device::inspect_local_file,
+            device::get_device_sample,
+            device::get_software_inventory,
             backend::get_runtime_status,
             backend::start_local_session,
             backend::take_pending_scan_target,

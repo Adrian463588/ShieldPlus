@@ -15,6 +15,8 @@ import {
   type ScanReport,
 } from './api';
 import { BellIcon, BrandCrayonMark, NavIcon } from './components/Icons';
+import { AssistantPanel } from './components/AssistantPanel';
+import type { AssistantAction } from './assistantApi';
 import { PRIMARY_NAV, resolveRouteFromHash, routeToHash, type NavId } from './screens';
 import { ActivityView } from './views/ActivityView';
 import { DashboardView } from './views/DashboardView';
@@ -208,6 +210,28 @@ export function App() {
     }
   };
 
+  const handleAssistantAction = (action: AssistantAction) => {
+    switch (action) {
+      case 'quickScan':
+      case 'fullScan':
+      case 'smartScan':
+        if (connected && !scanPending) {
+          const mode = action === 'quickScan' ? 'quick' : action === 'fullScan' ? 'full' : 'smart';
+          void handleRunScan(mode, [], mode === 'smart');
+        }
+        break;
+      case 'customScan': navigate('scan', 'custom'); break;
+      case 'scanStatus': navigate('scan', 'run'); break;
+      case 'lastReport': navigate('activity', 'history'); break;
+      case 'cleanup': navigate('utilities', 'cleanup'); break;
+      case 'storage': navigate('utilities', 'storage'); break;
+      case 'definitions': navigate('scan', 'updates'); break;
+      case 'windowsUpdates':
+      case 'drivers': navigate('utilities', 'updates'); break;
+      case 'deviceHealth': navigate('dashboard'); break;
+    }
+  };
+
   const activeNavItem = PRIMARY_NAV.find((item) => item.id === route.nav) ?? PRIMARY_NAV[0];
   const pageTitle = language === 'id' ? activeNavItem.labelId : activeNavItem.label;
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -293,9 +317,10 @@ export function App() {
 
           {route.nav === 'scan' ? (
             <ScanView
-              key={pendingTarget ?? 'scan-view'}
+              key={route.tab === 'custom' ? 'assistant-custom' : (pendingTarget ?? 'scan-view')}
               connected={connected}
-              activeTab={route.tab}
+              activeTab={route.tab === 'custom' ? 'run' : route.tab}
+              initialMode={route.tab === 'custom' ? 'custom' : undefined}
               onTabChange={(t) => navigate('scan', t)}
               initialCustomTarget={pendingTarget}
               scanPending={scanPending}
@@ -356,6 +381,12 @@ export function App() {
         <span>ShieldPlus</span>
         <span>{footerRight}</span>
       </footer>
+      <AssistantPanel
+        desktop={isDesktopRuntime}
+        language={language}
+        scanAvailable={connected && !scanPending}
+        onAction={handleAssistantAction}
+      />
     </div>
   );
 }

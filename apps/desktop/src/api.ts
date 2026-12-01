@@ -668,3 +668,24 @@ export const getSettings = () => invoke<AppSettings>('get_settings');
 export const updateSettings = (patch: Partial<Omit<AppSettings, 'revision'>>, expectedRevision: number) =>
   invoke<AppSettings>('update_settings', { patch, expectedRevision });
 export const getDiagnostics = () => invoke<DiagnosticsSnapshot>('get_diagnostics');
+
+export type FileObservation = {
+  bytes: number;
+  sha256: string;
+  peMachine: number | null;
+  peSectionCount: number | null;
+  signature: 'verifiedOffline' | 'noEmbeddedSignature' | 'unverified' | 'notApplicable';
+  publisher: string | null;
+};
+
+export type DeviceSample = {
+  cpuPercent: number | null;
+  memoryTotalBytes: number | null;
+  memoryAvailableBytes: number | null;
+  disks: { root: string; totalBytes: number; freeBytes: number }[];
+};
+
+export const getDeviceSample = () => invoke<DeviceSample>('get_device_sample');
+export type InstalledSoftware = { name: string; version: string | null; publisher: string | null };
+export const getSoftwareInventory = () => invoke<InstalledSoftware[]>('get_software_inventory');
+export const inspectLocalFile = (path: string) => invoke<FileObservation>('inspect_local_file', { path });
