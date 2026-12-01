@@ -2,6 +2,7 @@
 Revision 03 proposed baseline. Product-feature acceptance remains in PRD; this file adds Sprint 0 requirements and a feature-level dependency/test crosswalk. No runtime security implementation is claimed.
 
 Revision 09 adds bounded persisted Quick Scan history listing and lookup under E01-F06. This is implementation evidence only; the full feature row remains `NOT RUN` until cancellation/failure recovery, full IPC/service ownership, export/privacy, and native end-to-end acceptance are verified.
+Revision 10 verifies one isolated native Windows Quick Scan with ClamAV and persisted job metadata. This is partial test evidence only; E01-F01, E01-F05, E01-F06, and the Sprint 1/2 acceptance gates remain `NOT RUN` or `BLOCKED` until their full criteria are met. See [Revision 10 test evidence](../revisions/Revision_10/evidence/test-results/E01-F01_TC-E01-F01_2026-12-01T005819Z.md).
 | Feature ID | Epic | Sprint | Priority | Feature | Legacy mapping (epic-level) | Acceptance | Evidence | Status |
 |---|---|---|---|---|---|---|---|---|
 | E00-F01 | E00 | S1 | P0 | Install & onboarding | OPS-01 REL-01 | Fresh VM install; unavailable engine shown degraded; cancel setup safely | Pending | NOT RUN |
