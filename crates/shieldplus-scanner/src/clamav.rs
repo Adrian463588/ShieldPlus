@@ -311,7 +311,7 @@ impl ClamAvScanner {
             &mut on_progress,
         )?;
 
-        if termination == ScanTermination::Completed && !expected_exit(exit_status) {
+        if termination == ScanTermination::Completed && !expected_exit(exit_status, &metrics) {
             metrics.error_files += 1;
             let reason = if stderr_output.is_empty() {
                 "ClamAV process exited unsuccessfully.".to_owned()
@@ -456,10 +456,24 @@ pub fn parse_scan_line(line: &str) -> ClamAvLine {
     if trimmed.is_empty() {
         return ClamAvLine::Other;
     }
+    if trimmed.starts_with("ERROR:") {
+        return ClamAvLine::Error {
+            path: None,
+            reason: trimmed.to_owned(),
+        };
+    }
+    if trimmed.starts_with("WARNING:") {
+        return ClamAvLine::Skipped {
+            path: None,
+            reason: trimmed.to_owned(),
+        };
+    }
     let (path, result) = trimmed.rsplit_once(": ").unwrap_or(("", trimmed));
     let path = (!path.is_empty()).then(|| path.to_owned());
     if let Some(signature) = result.strip_suffix(" FOUND") {
-        if signature == "Heuristics.Limits.Exceeded" {
+        if signature == "Heuristics.Limits.Exceeded"
+            || signature.starts_with("Heuristics.Limits.Exceeded.")
+        {
             return ClamAvLine::Skipped {
                 path,
                 reason: signature.to_owned(),
@@ -687,11 +701,56 @@ fn push_issue(
     }
 }
 
-fn expected_exit(status: ExitStatus) -> bool {
-    matches!(status.code(), Some(0 | 1))
+fn expected_exit(status: ExitStatus, metrics: &ScanMetrics) -> bool {
+    match status.code() {
+        Some(0) => true,
+        Some(1) => metrics.detected_files > 0 || metrics.skipped_files > 0,
+        _ => false,
+    }
 }
 
 fn kill_and_reap(child: &mut Child) -> io::Result<ExitStatus> {
     let _ = child.kill();
     child.wait()
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::{ScanMetrics, expected_exit};
+    use std::process::ExitStatus;
+
+    #[cfg(unix)]
+    fn detection_exit() -> ExitStatus {
+        use std::os::unix::process::ExitStatusExt;
+        ExitStatus::from_raw(1 << 8)
+    }
+
+    #[cfg(windows)]
+    fn detection_exit() -> ExitStatus {
+        use std::os::windows::process::ExitStatusExt;
+        ExitStatus::from_raw(1)
+    }
+
+    #[test]
+    fn detection_exit_without_a_recognized_finding_is_not_successful() {
+        assert!(!expected_exit(detection_exit(), &ScanMetrics::default()));
+    }
+
+    #[test]
+    fn detection_exit_with_a_recognized_detection_or_limit_is_expected() {
+        assert!(expected_exit(
+            detection_exit(),
+            &ScanMetrics {
+                detected_files: 1,
+                ..ScanMetrics::default()
+            }
+        ));
+        assert!(expected_exit(
+            detection_exit(),
+            &ScanMetrics {
+                skipped_files: 1,
+                ..ScanMetrics::default()
+            }
+        ));
+    }
 }
