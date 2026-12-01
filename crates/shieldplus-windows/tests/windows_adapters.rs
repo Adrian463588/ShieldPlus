@@ -1,5 +1,25 @@
 #![cfg(windows)]
 
+#[test]
+fn cleanup_accepts_only_the_unchanged_unlocked_fixture() {
+    use shieldplus_windows::fs::{cleanup_file_identity, remove_reviewed_file};
+
+    let folder = tempfile::tempdir().expect("fixture directory");
+    let path = folder.path().join("temporary.txt");
+    std::fs::write(&path, b"previewed").expect("write fixture");
+    let original = cleanup_file_identity(&path).expect("preview");
+    std::fs::write(&path, b"changed since preview").expect("modify benign fixture");
+    assert!(remove_reviewed_file(&path, &original).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"changed since preview");
+
+    let current = cleanup_file_identity(&path).expect("new preview");
+    let reader = std::fs::File::open(&path).expect("open fixture");
+    assert!(remove_reviewed_file(&path, &current).is_err());
+    drop(reader);
+    assert_eq!(remove_reviewed_file(&path, &current).unwrap(), 21);
+    assert!(!path.exists());
+}
+
 use std::{
     sync::{
         Arc,

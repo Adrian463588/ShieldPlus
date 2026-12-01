@@ -28,6 +28,13 @@ pub fn authorize_operation(
     }
 
     match op {
+        ServiceOperation::PreviewCleanup | ServiceOperation::ExecuteCleanup { .. }
+            if mode != ServiceRuntimeMode::LocalSession || caller.sid != service_user_sid =>
+        {
+            Err(unauthorized(
+                "Temporary cleanup requires your ShieldPlus local session.",
+            ))
+        }
         ServiceOperation::ApplyFirewallRule { .. }
         | ServiceOperation::DeleteFirewallRule { .. }
         | ServiceOperation::RollbackFirewallRules

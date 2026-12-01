@@ -5,7 +5,6 @@ use std::{
     io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 
 use shieldplus_contracts::{
@@ -18,7 +17,10 @@ use shieldplus_contracts::{
 };
 use shieldplus_storage::redact_sensitive_paths;
 use shieldplus_windows::{
-    fs::{detect_media_kind, is_reparse_point, query_disk_space},
+    fs::{
+        CleanupFileIdentity, cleanup_file_identity, detect_media_kind, is_reparse_point,
+        query_disk_space, remove_reviewed_file,
+    },
     system::{list_drivers, list_startup_items, query_windows_updates, set_startup_item_enabled},
 };
 use uuid::Uuid;
@@ -36,7 +38,7 @@ const MIN_TEMP_AGE_SECONDS: u64 = 60;
 /// Returns `ApiError` on invalid paths, expired previews, revision conflicts, or I/O failures.
 pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<ServiceReply, ApiError> {
     match op {
-        ServiceOperation::PreviewCleanup => Ok(preview_cleanup(ctx)),
+        ServiceOperation::PreviewCleanup => preview_cleanup(ctx),
         ServiceOperation::ExecuteCleanup {
             preview_id,
             candidate_ids,
@@ -104,33 +106,27 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
     }
 }
 
-fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
-    let mut locations: Vec<(CleanupCategory, PathBuf, &str)> = Vec::new();
-    let mut seen_dirs = HashSet::new();
-
-    if let Some(temp) = env::var_os("TEMP") {
-        let p = PathBuf::from(temp);
-        if p.is_dir() && seen_dirs.insert(p.to_string_lossy().to_ascii_lowercase()) {
-            locations.push((
-                CleanupCategory::UserTemp,
-                p,
-                "User temporary files older than 60 seconds.",
-            ));
-        }
-    }
-    if let Some(local) = env::var_os("LOCALAPPDATA") {
-        let local_base = PathBuf::from(local);
-        let dumps = local_base.join("CrashDumps");
-        if dumps.is_dir() && seen_dirs.insert(dumps.to_string_lossy().to_ascii_lowercase()) {
-            locations.push((
-                CleanupCategory::AppCrashDumps,
-                dumps,
-                "Local application crash dump files.",
-            ));
-        }
-    }
-
-    let now_sys = SystemTime::now();
+fn preview_cleanup(ctx: &ServiceContext) -> Result<ServiceReply, ApiError> {
+    let _gate = ctx.cleanup_gate.try_lock().map_err(|_| ApiError {
+        code: ApiErrorCode::Busy,
+        message: "Another cleanup is in progress.".to_owned(),
+    })?;
+    let profile = ctx.config.local_app_data.as_ref().ok_or_else(|| ApiError {
+        code: ApiErrorCode::InvalidState,
+        message: "The local session has no application data directory.".to_owned(),
+    })?;
+    let locations = [
+        (
+            CleanupCategory::UserTemp,
+            profile.join("Temp"),
+            "User temporary files older than 60 seconds.",
+        ),
+        (
+            CleanupCategory::AppCrashDumps,
+            profile.join("CrashDumps"),
+            "Local crash dumps older than 60 seconds.",
+        ),
+    ];
     let now_unix = now_unix_seconds();
     let mut candidates = Vec::new();
     let mut path_map = HashMap::new();
@@ -138,11 +134,17 @@ fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
     let mut total_bytes = 0_u64;
 
     for (idx, (category, root, reason)) in locations.into_iter().enumerate() {
-        if is_reparse_point(&root) || root.starts_with(&ctx.config.data_dir) {
+        if !root.is_dir() {
+            continue;
+        }
+        if root.ancestors().any(is_reparse_point)
+            || within_cleanup_tree(&root, &ctx.config.data_dir)
+        {
             skipped_count += 1;
             continue;
         }
-        let (files, bytes, skipped) = collect_cleanable_files(&root, &ctx.config.data_dir, now_sys);
+        let (files, bytes, skipped) =
+            collect_cleanable_files(&root, &ctx.config.data_dir, now_unix);
         skipped_count += skipped;
         total_bytes += bytes;
         let id = format!("clean-{idx}-{}", Uuid::new_v4());
@@ -165,16 +167,18 @@ fn preview_cleanup(ctx: &ServiceContext) -> ServiceReply {
         candidates,
     };
 
-    if let Ok(mut guard) = ctx.previews.lock() {
-        guard
-            .cleanup_previews
-            .retain(|_, (ts, _, _)| now_unix.saturating_sub(*ts) < PREVIEW_TTL_SECONDS);
-        guard.cleanup_previews.insert(
-            preview.preview_id.clone(),
-            (now_unix, preview.clone(), path_map),
-        );
+    ctx.previews
+        .lock()
+        .map_err(preview_cache_error)?
+        .cleanup_preview = Some((preview.preview_id.clone(), (now_unix, path_map)));
+    Ok(ServiceReply::CleanupPreview(preview))
+}
+
+fn preview_cache_error<T>(_: std::sync::PoisonError<T>) -> ApiError {
+    ApiError {
+        code: ApiErrorCode::Internal,
+        message: "Cleanup preview storage is unavailable.".to_owned(),
     }
-    ServiceReply::CleanupPreview(preview)
 }
 
 fn execute_cleanup(
@@ -182,21 +186,29 @@ fn execute_cleanup(
     preview_id: &str,
     candidate_ids: &[String],
 ) -> Result<ServiceReply, ApiError> {
-    let now = now_unix_seconds();
+    let _gate = ctx.cleanup_gate.try_lock().map_err(|_| ApiError {
+        code: ApiErrorCode::Busy,
+        message: "Another cleanup is in progress.".to_owned(),
+    })?;
     let cached = {
-        let mut guard = ctx.previews.lock().map_err(|_| ApiError {
-            code: ApiErrorCode::Internal,
-            message: "Preview cache lock poisoned".to_owned(),
-        })?;
-        guard.cleanup_previews.remove(preview_id)
+        let mut guard = ctx.previews.lock().map_err(preview_cache_error)?;
+        if guard
+            .cleanup_preview
+            .as_ref()
+            .is_some_and(|(id, _)| id == preview_id)
+        {
+            guard.cleanup_preview.take()
+        } else {
+            None
+        }
     };
-    let Some((created, _preview, path_map)) = cached else {
+    let Some((_, (created, path_map))) = cached else {
         return Err(ApiError {
             code: ApiErrorCode::Conflict,
             message: "Cleanup preview expired or already applied; run Preview again.".to_owned(),
         });
     };
-    if now.saturating_sub(created) > PREVIEW_TTL_SECONDS {
+    if now_unix_seconds().saturating_sub(created) >= PREVIEW_TTL_SECONDS {
         return Err(ApiError {
             code: ApiErrorCode::Conflict,
             message: "Cleanup preview expired; run Preview again.".to_owned(),
@@ -208,25 +220,24 @@ fn execute_cleanup(
     let mut skipped_files = 0_u64;
     let mut errors = Vec::new();
 
-    for cid in candidate_ids {
+    for cid in candidate_ids.iter().collect::<HashSet<_>>() {
         let Some(files) = path_map.get(cid) else {
             continue;
         };
-        for file in files {
-            if is_reparse_point(file) || file.starts_with(&ctx.config.data_dir) {
+        for (file, identity) in files {
+            if within_cleanup_tree(file, &ctx.config.data_dir) {
                 skipped_files += 1;
                 continue;
             }
-            let size = fs::metadata(file).map_or(0, |m| m.len());
-            match fs::remove_file(file) {
-                Ok(()) => {
+            match remove_reviewed_file(file, identity) {
+                Ok(size) => {
                     deleted_files += 1;
                     freed_bytes += size;
                 }
                 Err(err) => {
                     skipped_files += 1;
                     if errors.len() < 10 {
-                        errors.push(format!("{}: {err}", file.display()));
+                        errors.push(err.to_string());
                     }
                 }
             }
@@ -469,48 +480,61 @@ fn export_activity(ctx: &ServiceContext, redact_paths: bool) -> Result<ServiceRe
     Ok(ServiceReply::ExportedText(out))
 }
 
+fn within_cleanup_tree(path: &Path, prefix: &Path) -> bool {
+    let mut parts = path.components();
+    prefix.components().all(|expected| {
+        parts.next().is_some_and(|actual| {
+            actual
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&expected.as_os_str().to_string_lossy())
+        })
+    })
+}
+
 fn collect_cleanable_files(
     root: &Path,
     skip_prefix: &Path,
-    now_sys: SystemTime,
-) -> (Vec<PathBuf>, u64, u64) {
+    now: u64,
+) -> (Vec<(PathBuf, CleanupFileIdentity)>, u64, u64) {
     let mut stack = vec![root.to_path_buf()];
     let mut files = Vec::new();
     let mut total_bytes = 0_u64;
     let mut skipped = 0_u64;
+    let mut visited = 0;
 
     while let Some(dir) = stack.pop() {
+        if dir.ancestors().any(is_reparse_point) || within_cleanup_tree(&dir, skip_prefix) {
+            skipped += 1;
+            continue;
+        }
         let Ok(read) = fs::read_dir(&dir) else {
             skipped += 1;
             continue;
         };
-        for entry in read.flatten() {
-            if files.len() >= MAX_SCAN_ENTRIES_PER_DIR {
+        for entry in read {
+            if visited >= MAX_SCAN_ENTRIES_PER_DIR {
                 return (files, total_bytes, skipped);
             }
+            visited += 1;
+            let Ok(entry) = entry else {
+                skipped += 1;
+                continue;
+            };
             let path = entry.path();
-            if path.starts_with(skip_prefix) || is_reparse_point(&path) {
+            if within_cleanup_tree(&path, skip_prefix) || is_reparse_point(&path) {
                 skipped += 1;
                 continue;
             }
             if path.is_dir() {
                 stack.push(path);
-            } else if path.is_file() {
-                if let Ok(meta) = fs::metadata(&path) {
-                    let recent = meta
-                        .modified()
-                        .ok()
-                        .and_then(|m| now_sys.duration_since(m).ok())
-                        .is_some_and(|age| age.as_secs() < MIN_TEMP_AGE_SECONDS);
-                    if recent {
-                        skipped += 1;
-                        continue;
-                    }
-                    total_bytes += meta.len();
-                    files.push(path);
-                } else {
-                    skipped += 1;
-                }
+            } else if let Ok(identity) = cleanup_file_identity(&path)
+                && now.saturating_sub(identity.modified_unix_seconds) >= MIN_TEMP_AGE_SECONDS
+            {
+                total_bytes = total_bytes.saturating_add(identity.size_bytes);
+                files.push((path, identity));
+            } else {
+                skipped += 1;
             }
         }
     }
