@@ -19,6 +19,7 @@ Thumbs.db
 # Local profiles, duplicated archives, and private native test data
 /.playwright-mcp/
 /ShieldPlus_Revision_02/
+/ShieldPlus_Sprint_00_02/
 /ShieldPlus_Sprint_03_07/
 /ShieldPlus_Sprint_03_07.zip
 /revisions/Revision_04/evidence/fixtures/native-shell-sandbox-20261201/

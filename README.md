@@ -20,7 +20,7 @@ These capabilities are **not implemented or not accepted**: Windows Security Ser
 
 ## Download
 
-The alpha release links to GitHub's source archive for tag `v0.1.0-alpha.1`. It contains source code only. There is no signed installer, executable download, bundled ClamAV engine, or verified updater. Review the [release notes](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.1) and [current acceptance status](revisions/Revision_09/ACCEPTANCE.md) before building.
+The alpha release links to GitHub's source archive for tag `v0.1.0-alpha.1`. Review the [release notes](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.1), [development installer build](docs/RELEASE.md#sprint-0-development-installer) and [current acceptance status](revisions/Revision_11/ACCEPTANCE.md).
 
 ## Build from source
 
@@ -70,8 +70,8 @@ See [Security policy](SECURITY.md), [threat model](docs/THREAT_MODEL.md), [archi
 - [Data schema](docs/DATA_SCHEMA.md) and [design system](docs/DESIGN.md)
 - [Test plan](docs/TEST_PLAN.md), [acceptance matrix](docs/ACCEPTANCE_MATRIX.md), and [requirements traceability](docs/REQUIREMENTS_TRACEABILITY.md)
 - [Roadmap](docs/ROADMAP.md) and [agent instructions](AGENTS.md)
-- [Sprint 3–7 planning pack](docs/sprints/README.md) and [cross-sprint traceability](docs/sprints/TRACEABILITY.md)
-- [Latest implementation slice](revisions/Revision_09/OVERVIEW.md) and [acceptance evidence](revisions/Revision_09/ACCEPTANCE.md)
+- [Sprint 0–7 execution plans](docs/sprints/README.md) and [cross-sprint traceability](docs/sprints/TRACEABILITY.md)
+- [Sprint 0–2 revision](revisions/Revision_11/OVERVIEW.md) and [acceptance evidence](revisions/Revision_11/ACCEPTANCE.md)
 - [Latest Sprint 3 entry gate review](revisions/Revision_07/OVERVIEW.md)
 
 ## Contributing

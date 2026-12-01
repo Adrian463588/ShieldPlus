@@ -67,6 +67,44 @@ fn treats_size_limit_and_access_errors_as_incomplete_coverage() {
 }
 
 #[test]
+fn global_clamav_diagnostics_mark_coverage_incomplete() {
+    let mut metrics = ScanMetrics::default();
+    let mut progress = |_: ClamAvProgress| {};
+
+    consume_line(
+        "ERROR: unable to read ClamAV output",
+        &mut metrics,
+        &mut progress,
+    );
+    consume_line(
+        "WARNING: a scan limit was exceeded",
+        &mut metrics,
+        &mut progress,
+    );
+
+    assert_eq!(metrics.error_files, 1);
+    assert_eq!(metrics.skipped_files, 1);
+    assert_eq!(metrics.issues.len(), 2);
+    assert!(metrics.issues.iter().all(|issue| issue.path.is_none()));
+}
+
+#[test]
+fn specific_clamav_limit_alert_is_skipped_not_malware() {
+    let mut metrics = ScanMetrics::default();
+    let mut progress = |_: ClamAvProgress| {};
+
+    consume_line(
+        r"C:\archive.zip: Heuristics.Limits.Exceeded.MaxFiles FOUND",
+        &mut metrics,
+        &mut progress,
+    );
+
+    assert_eq!(metrics.skipped_files, 1);
+    assert_eq!(metrics.detected_files, 0);
+    assert_eq!(metrics.issues[0].kind, ScanIssueKind::Skipped);
+}
+
+#[test]
 fn retains_path_and_reason_for_skipped_and_inaccessible_files() {
     let mut metrics = ScanMetrics::default();
     let mut progress = |_: ClamAvProgress| {};

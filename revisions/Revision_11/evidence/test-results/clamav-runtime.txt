@@ -1,0 +1,12 @@
+Windows 11 Pro x64 build 26300; ClamAV 1.5.3; local CVD generation 28197.
+Command: cargo test -p shieldplus-scanner --test clamav_runtime --locked -- --ignored --nocapture --test-threads=1
+ClamAV executable and database supplied in the test process environment. Local paths omitted.
+Exit code: 0
+
+running 4 tests
+test a_missing_target_preserves_the_successful_file_count_but_prevents_clean ... ok
+test cancellation_during_signature_loading_stops_the_scan ... ok
+test oversized_benign_file_is_not_reported_as_malware_or_clean ... ok
+test scans_a_benign_fixture_with_measured_file_progress ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 109.52s
