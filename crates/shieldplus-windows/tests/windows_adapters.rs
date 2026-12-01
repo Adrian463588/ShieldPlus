@@ -5,7 +5,9 @@ fn cleanup_accepts_only_the_unchanged_unlocked_fixture() {
     use shieldplus_windows::fs::{cleanup_file_identity, remove_reviewed_file};
 
     let folder = tempfile::tempdir().expect("fixture directory");
-    let path = folder.path().join("temporary.txt");
+    let path = std::fs::canonicalize(folder.path())
+        .unwrap()
+        .join("temporary.txt");
     std::fs::write(&path, b"previewed").expect("write fixture");
     let original = cleanup_file_identity(&path).expect("preview");
     std::fs::write(&path, b"changed since preview").expect("modify benign fixture");

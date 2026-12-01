@@ -22,8 +22,9 @@ use windows::{
             FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ, FILE_SHARE_WRITE,
             FileDispositionInfo, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose,
             GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
-            GetFinalPathNameByHandleW, GetVolumeInformationW, GetVolumePathNamesForVolumeNameW,
-            OPEN_EXISTING, ReadDirectoryChangesW, SetFileInformationByHandle,
+            GetFinalPathNameByHandleW, GetLongPathNameW, GetVolumeInformationW,
+            GetVolumePathNamesForVolumeNameW, OPEN_EXISTING, ReadDirectoryChangesW,
+            SetFileInformationByHandle,
         },
         System::{
             IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
@@ -170,7 +171,7 @@ pub fn remove_reviewed_file(path: &Path, expected: &CleanupFileIdentity) -> io::
 
 fn open_cleanup_file(path: &Path) -> io::Result<(OwnedHandle, CleanupFileIdentity)> {
     let mut parts = path.components();
-    let valid = matches!(parts.next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+    let valid = matches!(parts.next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
         && parts.next() == Some(Component::RootDir)
         && parts.all(|part| matches!(part, Component::Normal(name) if !name.to_string_lossy().contains([':', '\0'])));
     let invalid = || {
@@ -182,8 +183,16 @@ fn open_cleanup_file(path: &Path) -> io::Result<(OwnedHandle, CleanupFileIdentit
     if !valid {
         return Err(invalid());
     }
-    let requested = path.to_str().ok_or_else(invalid)?;
     let wide = wide_null(path);
+    let mut name = vec![0; 32_768];
+    // SAFETY: The input is NUL-terminated and the output owns the full writable buffer.
+    #[allow(unsafe_code)]
+    let requested_len =
+        unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), Some(&mut name)) } as usize;
+    if requested_len == 0 || requested_len >= name.len() {
+        return Err(invalid());
+    }
+    let requested = String::from_utf16(&name[..requested_len]).map_err(|_| invalid())?;
     // SAFETY: The path is NUL-terminated, the existing-file flag prevents creation, and the final
     // path and file identity are checked against this same exclusive handle before any deletion.
     #[allow(unsafe_code)]
@@ -202,7 +211,6 @@ fn open_cleanup_file(path: &Path) -> io::Result<(OwnedHandle, CleanupFileIdentit
         .map_err(|reason| io::Error::other(reason.to_string()))?,
     );
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    let mut name = vec![0; 32_768];
     // SAFETY: The handle is open and both outputs are writable buffers with known sizes.
     #[allow(unsafe_code)]
     let len = unsafe {
@@ -225,10 +233,9 @@ fn open_cleanup_file(path: &Path) -> io::Result<(OwnedHandle, CleanupFileIdentit
         return Err(invalid());
     }
     let resolved = String::from_utf16(&name[..len]).map_err(|_| invalid())?;
-    if !resolved
-        .strip_prefix(r"\\?\")
-        .is_some_and(|value| value.eq_ignore_ascii_case(requested))
-    {
+    if !resolved.strip_prefix(r"\\?\").is_some_and(|value| {
+        value.eq_ignore_ascii_case(requested.strip_prefix(r"\\?\").unwrap_or(&requested))
+    }) {
         return Err(invalid());
     }
     let tuple = |time: FILETIME| (time.dwHighDateTime, time.dwLowDateTime);

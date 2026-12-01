@@ -29,8 +29,10 @@ $profileFixture = Join-Path $appData 'acceptance-sentinel.txt'
 Set-Content -LiteralPath $profileFixture -Value 'Disposable ShieldPlus profile fixture'
 $profileHash = (Get-FileHash -LiteralPath $profileFixture).Hash
 
-function Invoke-SilentExe([string] $file) {
-    $process = Start-Process -FilePath $file -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+function Invoke-SilentExe([string] $file, [switch] $Setup) {
+    $arguments = @('/S')
+    if ($Setup) { $arguments += "/D=$installDir" }
+    $process = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "$(Split-Path -Leaf $file) exited $($process.ExitCode)." }
 }
 
@@ -43,11 +45,19 @@ function Assert-DataPreserved {
     }
 }
 
-function Assert-Installed([string] $expectedHash) {
-    $apps = @(Get-ChildItem -LiteralPath $installDir -Filter '*.exe' -File |
-        Where-Object Name -notin @('uninstall.exe', 'shieldplus-service.exe'))
-    if ($apps.Count -ne 1 -or (Get-FileHash -LiteralPath $apps[0].FullName).Hash -ne $expectedHash) {
-        throw 'Installed desktop bytes do not match the requested build.'
+function Assert-Installed([string] $expectedHash, [string] $version) {
+    $desktop = Join-Path $installDir 'shieldplus-desktop.exe'
+    if (!(Test-Path -LiteralPath $desktop -PathType Leaf)) {
+        $entries = @(Get-ChildItem -LiteralPath $installDir -File -ErrorAction SilentlyContinue).Name -join ', '
+        throw "Expected ShieldPlus desktop at the test install destination. Files found: $entries"
+    }
+    $observedHash = (Get-FileHash -LiteralPath $desktop).Hash
+    if ($observedHash -ne $expectedHash) {
+        throw "ShieldPlus $version installed SHA-256 $observedHash, expected $expectedHash."
+    }
+    $registered = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ShieldPlus' -Name 'DisplayVersion'
+    if ($registered -ne $version) {
+        throw "ShieldPlus registered version $registered when $version was expected."
     }
     foreach ($relative in @('uninstall.exe', 'shieldplus-service.exe', 'resources/rules', 'resources/feeds', 'extensions/shieldplus-browser')) {
         if (!(Test-Path -LiteralPath (Join-Path $installDir $relative))) {
@@ -65,24 +75,24 @@ function Assert-Removed {
 }
 
 try {
-    Invoke-SilentExe $baseline
-    Assert-Installed $BaselineDesktopHash
+    Invoke-SilentExe $baseline -Setup
+    Assert-Installed $BaselineDesktopHash '0.1.0-alpha.1'
     Write-Host 'Sprint 7 baseline install verified.'
 
-    Invoke-SilentExe $candidate
-    Assert-Installed $CandidateDesktopHash
+    Invoke-SilentExe $candidate -Setup
+    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.2'
     Write-Host 'In-place candidate upgrade verified.'
 
     Invoke-SilentExe $uninstaller
     Assert-Removed
-    Invoke-SilentExe $baseline
-    Assert-Installed $BaselineDesktopHash
+    Invoke-SilentExe $baseline -Setup
+    Assert-Installed $BaselineDesktopHash '0.1.0-alpha.1'
     Write-Host 'Rollback by uninstalling candidate and reinstalling Sprint 7 verified.'
 
     Invoke-SilentExe $uninstaller
     Assert-Removed
-    Invoke-SilentExe $candidate
-    Assert-Installed $CandidateDesktopHash
+    Invoke-SilentExe $candidate -Setup
+    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.2'
     Write-Host 'Clean candidate install verified.'
     Invoke-SilentExe $uninstaller
     Assert-Removed

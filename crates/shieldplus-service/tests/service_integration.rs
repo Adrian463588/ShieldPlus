@@ -94,7 +94,7 @@ fn cleanup_is_restricted_to_the_local_session_owner() {
 #[test]
 fn cleanup_preview_authorizes_only_unchanged_files_and_cannot_be_replayed() {
     let dir = TempDir::new().expect("isolated work directory");
-    let profile = dir.path().join("profile");
+    let profile = fs::canonicalize(dir.path()).unwrap().join("profile");
     let temp = profile.join("Temp");
     fs::create_dir_all(&temp).unwrap();
     let reviewed = temp.join("approved.txt");
@@ -106,9 +106,18 @@ fn cleanup_preview_authorizes_only_unchanged_files_and_cannot_be_replayed() {
             .open(path)
             .unwrap()
             .set_times(
-                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(180)),
+                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
             )
             .unwrap();
+        for _ in 0..20 {
+            if shieldplus_windows::fs::cleanup_file_identity(path).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let identity = shieldplus_windows::fs::cleanup_file_identity(path)
+            .expect("fixture must resolve to an exclusive cleanup handle");
+        assert_eq!(identity.size_bytes, 3);
     }
 
     let mut cfg = test_config(&dir);
