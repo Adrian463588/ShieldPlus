@@ -75,3 +75,121 @@ fn service_connection_and_on_access_states_remain_honest() {
     );
     assert_eq!(OnAccessStatus::Blocked, OnAccessStatus::Blocked);
 }
+
+#[test]
+fn assistant_wire_types_reject_unknown_fields_and_round_trip() {
+    use crate::ai::{
+        AssistantActionKind, AssistantChatRequest, AssistantIntentProposal, OllamaInstallState,
+        OllamaModelCompatibility,
+    };
+
+    let bad_req = serde_json::json!({
+        "message": "quick scan",
+        "extraInjectedFlag": true
+    });
+    assert!(serde_json::from_value::<AssistantChatRequest>(bad_req).is_err());
+
+    let bad_proposal = serde_json::json!({
+        "kind": "startQuickScan",
+        "requiresConfirmation": true,
+        "blockedInCloudMode": false,
+        "summary": "Quick scan",
+        "bypassConfirmation": true
+    });
+    assert!(serde_json::from_value::<AssistantIntentProposal>(bad_proposal).is_err());
+
+    let proposal = AssistantIntentProposal {
+        kind: AssistantActionKind::StartQuickScan,
+        requires_confirmation: true,
+        blocked_in_cloud_mode: true,
+        target_paths: Vec::new(),
+        startup_item_id: None,
+        startup_enabled: None,
+        cleanup_options: crate::utilities::CleanupOptions::default(),
+        cleanup_preview_id: None,
+        cleanup_candidate_ids: Vec::new(),
+        summary: "Run quick scan".to_owned(),
+    };
+    let encoded = serde_json::to_value(&proposal).expect("serialize proposal");
+    assert_eq!(encoded["kind"], "startQuickScan");
+    assert_ne!(
+        OllamaInstallState::Healthy,
+        OllamaInstallState::InstalledNotRunning
+    );
+    assert_ne!(
+        OllamaModelCompatibility::Compatible,
+        OllamaModelCompatibility::NoToolCallingWarning
+    );
+}
+
+#[test]
+fn sprint10_and_11_ipc_operations_round_trip_and_preserve_legacy_utilities_json() {
+    use crate::{
+        security_intel::{RepoAdoptionDecision, StaticPeInspection},
+        utilities::{CleanupOptions, CleanupPreview, StartupItem, StorageAnalysis},
+    };
+
+    let ops = [
+        ServiceOperation::GetAdvancedSecurityOverview,
+        ServiceOperation::ApproveIntegrityBaseline {
+            path: r"C:\Windows\System32\notepad.exe".to_owned(),
+        },
+        ServiceOperation::InspectFileStatic {
+            path: r"C:\Windows\System32\notepad.exe".to_owned(),
+        },
+        ServiceOperation::PreviewCleanupWithOptions {
+            options: CleanupOptions {
+                include_recycle_bin: true,
+                include_browser_cache: true,
+            },
+        },
+        ServiceOperation::EmptyRecycleBin { confirmed: true },
+        ServiceOperation::GetHardwareMetrics,
+        ServiceOperation::ListInstalledSoftware,
+    ];
+    for (idx, op) in ops.into_iter().enumerate() {
+        let req = PipeRequest {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request_id: format!("req-{idx}"),
+            operation: op,
+        };
+        let framed = encode_pipe_frame(&req).expect("encode sprint 10/11 frame");
+        let decoded = decode_pipe_request(&framed[4..]).expect("decode sprint 10/11 frame");
+        assert_eq!(decoded.request_id, format!("req-{idx}"));
+    }
+
+    let legacy_preview: CleanupPreview = serde_json::from_value(serde_json::json!({
+        "previewId": "prev-1",
+        "createdAtUnixSeconds": 1_764_000_000,
+        "totalBytes": 4096,
+        "skippedCount": 0,
+        "candidates": []
+    }))
+    .expect("legacy cleanup preview deserializes");
+    assert!(legacy_preview.recycle_bin.is_none());
+
+    let legacy_storage: StorageAnalysis = serde_json::from_value(serde_json::json!({
+        "rootPath": "C:\\",
+        "totalBytes": 1000,
+        "freeBytes": 500,
+        "measuredBytes": 500,
+        "topEntries": [],
+        "boundedNote": "bounded"
+    }))
+    .expect("legacy storage analysis deserializes");
+    assert_eq!(legacy_storage.hidden_count, 0);
+
+    let legacy_startup: StartupItem = serde_json::from_value(serde_json::json!({
+        "id": "run-1",
+        "name": "OneDrive",
+        "command": "C:\\OneDrive.exe",
+        "publisher": null,
+        "location": "HKCU",
+        "enabled": true,
+        "reversible": true
+    }))
+    .expect("legacy startup item deserializes");
+    assert!(legacy_startup.impact_hint.is_none());
+    assert_ne!(RepoAdoptionDecision::New, RepoAdoptionDecision::Defer);
+    let _pe_type = std::any::type_name::<StaticPeInspection>();
+}

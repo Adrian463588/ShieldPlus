@@ -25,3 +25,12 @@ Authenticated scan commands, ownership and event subscriptions still require the
 
 ## Revision 02 alignment
 Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.
+
+## Sprint 08–12 Additions (`Revision 14`)
+
+- **Service Operations Added (`IPC_PROTOCOL_VERSION = 1`)**:
+  - `GetAdvancedSecurityOverview`, `ApproveIntegrityBaseline { path }`, `RemoveIntegrityBaseline { id }`, `CheckIntegrityBaselines`, `ConfigureCanaryDir { directory, enabled }`, `InspectFileStatic { path }`.
+  - `PreviewCleanupWithOptions { options }`, `EmptyRecycleBin { confirmed }` (enforced in `auth.rs`: `confirmed: false` returns `InvalidInput`), `GetHardwareMetrics`, `ListInstalledSoftware`.
+- **Unprivileged Tauri AI / Ollama Commands (`apps/desktop/src-tauri`)**:
+  - Loopback HTTP only (`http://127.0.0.1:11434`, `no_proxy`, `redirect::Policy::none()`), never exposed inside `shieldplus-service`: `ollama_discover`, `ollama_probe_cloud`, `ollama_pull_model`, `ollama_cancel_active`, `assistant_chat`, `assistant_execute_action`.
+  - AI model proposals use `#[serde(deny_unknown_fields)]`, enforce Rust-owned confirmation flags (`requires_confirmation`, `blocked_in_cloud_mode`), and block prompt-injection or Cloud-mode mutations cleanly.

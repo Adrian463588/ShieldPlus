@@ -380,6 +380,23 @@ export type PrivacyOverview = {
   memoryRootkitGateNote: string;
 };
 
+export type CleanupOptions = {
+  includeRecycleBin: boolean;
+  includeBrowserCache: boolean;
+};
+
+export type RecycleBinInfo = {
+  itemCount: number;
+  totalBytes: number;
+  error: string | null;
+};
+
+export type RecycleBinOutcome = {
+  deletedItems: number;
+  freedBytes: number;
+  note: string;
+};
+
 export type CleanupPreview = {
   previewId: string;
   createdAtUnixSeconds: number;
@@ -393,6 +410,7 @@ export type CleanupPreview = {
     fileCount: number;
     reason: string;
   }[];
+  recycleBin?: RecycleBinInfo | null;
 };
 
 export type CleanupOutcome = {
@@ -414,8 +432,13 @@ export type StorageAnalysis = {
     sizeBytes: number;
     isDir: boolean;
     itemCount: number;
+    isHidden?: boolean;
   }[];
   boundedNote: string;
+  hiddenCount?: number;
+  accessDeniedCount?: number;
+  skippedReparseCount?: number;
+  cancelled?: boolean;
 };
 
 export type StartupItem = {
@@ -426,6 +449,223 @@ export type StartupItem = {
   location: string;
   enabled: boolean;
   reversible: boolean;
+  impactHint?: string | null;
+};
+
+export type DiskHealthMetric = {
+  driveLetter: string;
+  label: string;
+  totalBytes: number;
+  freeBytes: number;
+  usedPercent: number;
+  mediaKind: 'hdd' | 'ssd' | 'removable' | 'unknown';
+};
+
+export type HardwareMetrics = {
+  capturedAtUnixSeconds: number;
+  cpuUsagePercent: number | null;
+  memoryTotalBytes: number;
+  memoryAvailableBytes: number;
+  memoryUsedPercent: number;
+  gpuName: string | null;
+  gpuVramBytes: number | null;
+  cpuTempCelsius: number | null;
+  tempStatus: string;
+  tempNote: string;
+  disks: DiskHealthMetric[];
+};
+
+export type SoftwareInventoryItem = {
+  name: string;
+  version: string | null;
+  publisher: string | null;
+  installDate: string | null;
+  estimatedSizeKb: number | null;
+  sourceHive: string;
+};
+
+export type OllamaInstallState = 'healthy' | 'installedNotRunning' | 'missing' | 'incompatibleVersion';
+export type OllamaCloudState = 'disabledByUser' | 'enabledUnverified' | 'availableChatOnly' | 'authRequired' | 'error';
+export type OllamaModelCompatibility = 'compatible' | 'noToolCallingWarning' | 'heavyForHardwareWarning' | 'cloudOnly' | 'incompatible';
+
+export type OllamaModelInfo = {
+  name: string;
+  sizeBytes: number;
+  parameterSize: string | null;
+  quantizationLevel: string | null;
+  family: string | null;
+  isCloud: boolean;
+  remoteHost: string | null;
+  capabilities: string[];
+  compatibility: OllamaModelCompatibility;
+  compatibilityNote: string;
+  recommendedForRtx2060: boolean;
+};
+
+export type OllamaDiscoveryStatus = {
+  endpoint: string;
+  installState: OllamaInstallState;
+  version: string | null;
+  binaryPath: string | null;
+  modelsDirOverride: string | null;
+  recommendedDefaultModel: string;
+  activeModel: string | null;
+  loadedModels: string[];
+  localModels: OllamaModelInfo[];
+  cloudModels: OllamaModelInfo[];
+  cloudEnabled: boolean;
+  cloudState: OllamaCloudState;
+  cloudGuidance: string | null;
+  lastError: string | null;
+};
+
+export type OllamaPullProgress = {
+  model: string;
+  status: string;
+  completedBytes: number;
+  totalBytes: number;
+  done: boolean;
+  error: string | null;
+};
+
+export type AssistantActionKind =
+  | 'startQuickScan'
+  | 'startFullScan'
+  | 'startCustomScan'
+  | 'cancelActiveScan'
+  | 'runFreshclamUpdate'
+  | 'checkWindowsUpdates'
+  | 'previewCleanup'
+  | 'executeCleanup'
+  | 'emptyRecycleBin'
+  | 'setStartupItemEnabled'
+  | 'approveIntegrityBaseline'
+  | 'checkIntegrityBaselines'
+  | 'getProtectionOverview'
+  | 'getLastScan'
+  | 'getStorageAnalysis'
+  | 'getHardwareMetrics'
+  | 'getStartupItems'
+  | 'getInstalledSoftware'
+  | 'getAdvancedSecurityOverview'
+  | 'explainCapabilities';
+
+export type AssistantIntentProposal = {
+  kind: AssistantActionKind;
+  requiresConfirmation: boolean;
+  blockedInCloudMode: boolean;
+  targetPaths: string[];
+  startupItemId?: string | null;
+  startupEnabled?: boolean | null;
+  cleanupOptions: CleanupOptions;
+  cleanupPreviewId?: string | null;
+  cleanupCandidateIds: string[];
+  summary: string;
+};
+
+export type AssistantChatRequest = {
+  message: string;
+  language?: 'en' | 'id';
+  model?: string | null;
+  allowCloud: boolean;
+  maxContextTokens?: number;
+  recentTurns?: { role: string; content: string }[];
+};
+
+export type AssistantStreamEvent = {
+  sessionId: string;
+  tokenDelta: string | null;
+  done: boolean;
+  proposedAction: AssistantIntentProposal | null;
+  fallbackNotice: string | null;
+  policyBlockedReason: string | null;
+  latencyMs: number | null;
+  usedModel: string | null;
+  usedCloud: boolean;
+};
+
+export type AssistantActionExecuteRequest = {
+  action: AssistantIntentProposal;
+  userConfirmed: boolean;
+};
+
+export type AssistantActionResult = {
+  executed: boolean;
+  kind: AssistantActionKind;
+  summary: string;
+  data: unknown;
+  error: string | null;
+};
+
+export type SignatureTrustStatus = 'verified' | 'unsigned' | 'untrusted' | 'revoked' | 'unknown';
+export type IntegrityBaselineStatus = 'healthy' | 'modifiedHash' | 'signatureChanged' | 'missing' | 'unknown';
+
+export type IntegrityBaselineEntry = {
+  id: string;
+  path: string;
+  sha256: string;
+  sizeBytes: number;
+  signatureStatus: SignatureTrustStatus;
+  publisher: string | null;
+  status: IntegrityBaselineStatus;
+  approvedAtUnixSeconds: number;
+  lastCheckedUnixSeconds: number;
+};
+
+export type CanaryState = {
+  enabled: boolean;
+  directory: string | null;
+  canaryFiles: string[];
+  status: 'inactive' | 'armedAlertOnly' | 'triggeredAlert' | 'blockedOrMissing' | 'unknown';
+  lastEventUnixSeconds: number | null;
+  lastEventDetail: string | null;
+};
+
+export type StaticPeInspection = {
+  path: string;
+  isPe: boolean;
+  machine: string | null;
+  is64Bit: boolean;
+  subsystem: string | null;
+  sectionCount: number;
+  sectionNames: string[];
+  compileTimestampUnix: number | null;
+  hasAuthenticodeDir: boolean;
+  signatureStatus: SignatureTrustStatus;
+  publisher: string | null;
+  sha256: string;
+  warnings: string[];
+  error: string | null;
+};
+
+export type CorrelatedThreatRecord = {
+  id: string;
+  dedupKey: string;
+  subjectPath: string;
+  sha256: string | null;
+  engines: string[];
+  severity: string;
+  hitCount: number;
+  firstSeenUnixSeconds: number;
+  lastSeenUnixSeconds: number;
+  summary: string;
+};
+
+export type RepoAuditEntry = {
+  repo: string;
+  commitSha: string;
+  licenseSpdx: string;
+  decision: 'reuse' | 'repair' | 'new' | 'defer' | 'reject' | 'referenceOnly';
+  featureIds: string;
+  notes: string;
+};
+
+export type AdvancedSecurityOverview = {
+  baselines: IntegrityBaselineEntry[];
+  canary: CanaryState;
+  correlatedThreats: CorrelatedThreatRecord[];
+  deferred: { capability: string; decision: string; reason: string }[];
+  repoAudits: RepoAuditEntry[];
 };
 
 export type ShredPreview = {
@@ -668,3 +908,49 @@ export const getSettings = () => invoke<AppSettings>('get_settings');
 export const updateSettings = (patch: Partial<Omit<AppSettings, 'revision'>>, expectedRevision: number) =>
   invoke<AppSettings>('update_settings', { patch, expectedRevision });
 export const getDiagnostics = () => invoke<DiagnosticsSnapshot>('get_diagnostics');
+
+export const getAdvancedSecurityOverview = () =>
+  invoke<AdvancedSecurityOverview>('get_advanced_security_overview');
+export const approveIntegrityBaseline = (path: string) =>
+  invoke<IntegrityBaselineEntry[]>('approve_integrity_baseline', { path });
+export const removeIntegrityBaseline = (id: string) =>
+  invoke<IntegrityBaselineEntry[]>('remove_integrity_baseline', { id });
+export const checkIntegrityBaselines = () =>
+  invoke<IntegrityBaselineEntry[]>('check_integrity_baselines');
+export const configureCanaryDir = (directory: string | null, enabled: boolean) =>
+  invoke<AdvancedSecurityOverview>('configure_canary_dir', { directory, enabled });
+export const inspectFileStatic = (path: string) =>
+  invoke<StaticPeInspection>('inspect_file_static', { path });
+
+export const previewCleanupWithOptions = (options: CleanupOptions) =>
+  invoke<CleanupPreview>('preview_cleanup_with_options', { options });
+export const emptyRecycleBin = (confirmed: boolean) =>
+  invoke<RecycleBinOutcome>('empty_recycle_bin', { confirmed });
+export const getHardwareMetrics = () => invoke<HardwareMetrics>('get_hardware_metrics');
+export const listInstalledSoftware = () =>
+  invoke<SoftwareInventoryItem[]>('list_installed_software');
+
+export const ollamaDiscover = (cloudEnabled: boolean) =>
+  invoke<OllamaDiscoveryStatus>('ollama_discover', { cloudEnabled });
+export const ollamaProbeCloud = (model: string, allowCloud: boolean) =>
+  invoke<[OllamaCloudState, string]>('ollama_probe_cloud', { model, allowCloud });
+export const ollamaPullModel = (
+  model: string,
+  consented: boolean,
+  onProgress: (progress: OllamaPullProgress) => void,
+) => {
+  const channel = new Channel<OllamaPullProgress>(onProgress);
+  return invoke<void>('ollama_pull_model', { request: { model, consented }, onProgress: channel });
+};
+export const ollamaCancelActive = () => invoke<void>('ollama_cancel_active');
+export const assistantChat = (
+  request: AssistantChatRequest,
+  onEvent: (event: AssistantStreamEvent) => void,
+) => {
+  const channel = new Channel<AssistantStreamEvent>(onEvent);
+  return invoke<AssistantStreamEvent>('assistant_chat', { request, onEvent: channel });
+};
+export const assistantExecuteAction = (
+  request: AssistantActionExecuteRequest,
+  cloudActive: boolean,
+) => invoke<AssistantActionResult>('assistant_execute_action', { request, cloudActive });

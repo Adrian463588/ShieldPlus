@@ -5,13 +5,14 @@ const output = resolve('design/clean-crayon-v2.figcraft-run.json');
 
 const screens = [
   ['01 · Dashboard', 'Protection status banner, Quick/Full/Custom scan tiles, and 4 status summary rows.', 'Healthy / Connected / Off / Not connected'],
-  ['02 · Protection', 'User-mode folder monitoring, USB drive policy, ransomware burst alerts, schedules, and power profile.', 'User-mode watch vs kernel gate'],
+  ['02 · Protection', 'User-mode folder monitoring, USB drive policy, ransomware burst alerts, schedules, Integrity Baselines, Canary Decoys & Static PE Inspector.', 'User-mode watch + Integrity + Canary'],
   ['03 · Scan', 'Run scan, Quarantine, Exclusions, and signed Definition Updates with Pause/Resume/Cancel.', 'Dual-engine pipeline + Safe quarantine'],
   ['04 · Firewall', 'Windows Firewall profiles, ShieldPlus-scoped application rules, active connections, DNS & Web Guard.', 'INetFwPolicy2 + IP Helper + WebExtension'],
   ['05 · Privacy', 'Camera & Mic telemetry, CVE software version audit, Windows mitigations, and Web filtering.', 'CapabilityAccess + Uninstall + Advisories'],
-  ['06 · Utilities', 'Temp cleanup preview, Storage breakdown, Startup toggle, HDD/SSD Shredder, Windows Update & Drivers.', 'Allowlisted preview + WUA + SetupAPI'],
+  ['06 · Utilities', 'Temp/Cache cleanup & Recycle Bin preview, Storage w/ hidden counts, Startup impact, Shredder, WUA, Drivers & DXGI Hardware/Software Telemetry.', 'Allowlisted cleanup + DXGI/Win32 metrics'],
   ['07 · Activity', 'Category-filtered activity log, Scan report drill-down, redacted JSON export, and Notifications.', 'Correlated SQLite audit events'],
-  ['08 · Settings', 'System/Light/Dark theme, English/Bahasa Indonesia, Tray preferences, and Diagnostics.', 'Unprivileged IPC + Redacted paths'],
+  ['08 · Settings', 'System/Light/Dark theme, English/Bahasa Indonesia, Tray preferences, Diagnostics & Local Ollama AI Runtime Setup.', 'Unprivileged IPC + Loopback Ollama AI'],
+  ['09 · AI Assistant Dock', 'Global Clean Crayon bottom-right launcher, bilingual EN/ID streaming drawer, offline deterministic fallback & confirmation cards.', 'Local-first Intent Router + Cloud guard'],
 ];
 
 const textNode = (value, fontSize, fontWeight, fill, width) => ({

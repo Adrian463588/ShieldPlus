@@ -14,13 +14,13 @@ use windows::{
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED,
             FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME,
-            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY, FILE_NOTIFY_CHANGE_DIR_NAME,
-            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION,
-            FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FindFirstVolumeW,
-            FindNextVolumeW, FindVolumeClose, GetDiskFreeSpaceExW, GetDriveTypeW,
-            GetFileInformationByHandle, GetVolumeInformationW, GetVolumePathNamesForVolumeNameW,
-            OPEN_EXISTING, ReadDirectoryChangesW,
+            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
+            FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose,
+            GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle, GetVolumeInformationW,
+            GetVolumePathNamesForVolumeNameW, OPEN_EXISTING, ReadDirectoryChangesW,
         },
         System::{
             IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
@@ -75,6 +75,14 @@ pub fn is_reparse_point(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     fs::symlink_metadata(path)
         .is_ok_and(|meta| (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0)
+}
+
+/// Checks whether a path carries `FILE_ATTRIBUTE_HIDDEN` without following reparse points (`E13-F02`).
+#[must_use]
+pub fn is_hidden_file(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    fs::symlink_metadata(path)
+        .is_ok_and(|meta| (meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN.0) != 0)
 }
 
 /// Reads stable Windows file identity using `FILE_FLAG_OPEN_REPARSE_POINT` so symlinks are never traversed.

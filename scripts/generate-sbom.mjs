@@ -2,7 +2,8 @@ import { execSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const evidenceDir = resolve('revisions/Revision_13/evidence');
+const targetRev = process.env.SHIELDPLUS_REVISION_DIR || 'revisions/Revision_14';
+const evidenceDir = resolve(targetRev, 'evidence');
 mkdirSync(evidenceDir, { recursive: true });
 
 const cargoMetaRaw = execSync('cargo metadata --locked --offline --filter-platform x86_64-pc-windows-msvc --format-version 1', {

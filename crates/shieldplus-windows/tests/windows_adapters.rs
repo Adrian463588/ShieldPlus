@@ -9,17 +9,19 @@ use std::{
     time::Duration,
 };
 
-use shieldplus_contracts::utilities::ShredMediaKind;
+use shieldplus_contracts::{security_intel::SignatureTrustStatus, utilities::ShredMediaKind};
 use shieldplus_windows::{
     fs::{
-        detect_media_kind, enumerate_fixed_drives, inspect_file_identity, is_reparse_point,
-        query_disk_space, run_directory_watcher,
+        detect_media_kind, enumerate_fixed_drives, inspect_file_identity, is_hidden_file,
+        is_reparse_point, query_disk_space, run_directory_watcher,
     },
+    inspect::inspect_pe_and_trust,
     network::{list_active_connections, query_firewall_profiles, scoped_rule_name},
     pipe::{accept_pipe_client, connect_pipe, current_process_user_sid},
     system::{
-        audit_exploit_mitigations, list_drivers, list_startup_items, query_power_and_gaming_state,
-        read_camera_mic_telemetry, read_os_and_installed_software,
+        audit_exploit_mitigations, list_drivers, list_startup_items, query_hardware_metrics,
+        query_power_and_gaming_state, query_recycle_bin, read_camera_mic_telemetry,
+        read_installed_software_detailed, read_os_and_installed_software,
     },
 };
 
@@ -129,4 +131,44 @@ fn network_and_system_adapters_return_real_windows_telemetry() {
     let _startup = list_startup_items();
     let drivers = list_drivers(20);
     assert_ne!(drivers.len(), 0);
+}
+
+#[test]
+fn sprint10_and_11_pe_trust_hardware_recycle_and_hidden_adapters() {
+    let notepad = std::path::Path::new(r"C:\Windows\System32\notepad.exe");
+    let hex = "aa".repeat(32);
+    let notepad_info = inspect_pe_and_trust(notepad, hex);
+    assert!(notepad_info.is_pe);
+    assert!(notepad_info.is_64_bit);
+    assert!(notepad_info.section_count > 0);
+    assert_eq!(
+        notepad_info.signature_status,
+        SignatureTrustStatus::Verified
+    );
+    assert!(notepad_info.publisher.is_some());
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let junk = dir.path().join("malformed_pe.bin");
+    std::fs::write(&junk, b"MZ\x00\x00\xff\xff\xff\xff").expect("write malformed pe");
+    let junk_info = inspect_pe_and_trust(&junk, "0".repeat(64));
+    assert!(!junk_info.is_pe);
+    assert_eq!(junk_info.signature_status, SignatureTrustStatus::Unsigned);
+
+    let hidden_path = dir.path().join("hidden.txt");
+    std::fs::write(&hidden_path, b"hidden").expect("write file");
+    assert!(!is_hidden_file(&hidden_path));
+
+    let hw = query_hardware_metrics();
+    assert!(hw.memory_total_bytes > 0);
+    assert!(hw.memory_used_percent <= 100);
+    assert_ne!(hw.disks.len(), 0);
+    if hw.cpu_temp_celsius.is_none() {
+        assert_eq!(hw.temp_status, "Unknown");
+    }
+
+    let rb = query_recycle_bin();
+    assert!(rb.error.is_none());
+
+    let software = read_installed_software_detailed();
+    assert_ne!(software.len(), 0);
 }

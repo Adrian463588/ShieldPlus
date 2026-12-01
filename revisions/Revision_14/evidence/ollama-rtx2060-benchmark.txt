@@ -1,0 +1,13 @@
+# ShieldPlus Live Ollama + NVIDIA RTX 2060 Verification
+GPU before benchmark: NVIDIA GeForce RTX 2060, 1260 MiB, 6144 MiB, 21 %, 58
+Ollama version: 0.40.19
+Local models (13): gemma4:e2b, qwen3-4b-fleet:latest, huihui_ai/qwen3-abliterated:4b, gemma4:e4b, qwen3-8b-fleet:latest, huihui_ai/qwen3-abliterated:8b, qwythos-cyber:latest, hf.co/mradermacher/Huihui-Qwythos-9B-Claude-Mythos-5-1M-abliterated-i1-GGUF:Q3_K_S, qwythos-gpu:latest, hf.co/mradermacher/Huihui-Qwythos-9B-Claude-Mythos-5-1M-abliterated-i1-GGUF:Q4_K_S, qwen2.5-coder:3b, gemma4:latest, gemma3:1b
+Cloud models (4): deepseek-v4-pro:cloud, kimi-k2.6:cloud, gpt-oss:20b-cloud, qwen3-coder:480b-cloud
+Loaded models before: []
+gemma4:e2b capabilities: ['completion', 'vision', 'audio', 'tools', 'thinking']
+Warmup gemma4:e2b: total=55614.6ms, tok/s=55.2
+Trial 1 (EN QA): ttft=2384.9ms, total=2548.8ms, tok/s=95.4 -> YARA-X is used in ShieldPlus for threat detection and analysis.
+Trial 2 (ID QA): ttft=3172.1ms, total=3349.1ms, tok/s=94.3 -> ShieldPlus memungkinkan pemindaian yang cepat, akurat, dan memberikan perlindungan maksimal.
+Trial 3 (Tool call): ttft=2401.0ms, total=2401.1ms, tool_calls=[{"id": "call_qdzk5qzj", "function": {"index": 0, "name": "propose_shieldplus_action", "arguments": {"kind": "startQuickScan", "summary": "Run a quick antivirus scan"}}}]
+GPU with gemma4:e2b loaded: NVIDIA GeForce RTX 2060, 4234 MiB, 6144 MiB, 79 %, 63
+Loaded models after: ['gemma4:e2b']

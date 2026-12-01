@@ -39,8 +39,8 @@ fn migrates_legacy_v1_database_without_losing_prior_scan_reports() {
         .expect("seed v1");
     }
 
-    let store = Storage::open(&db_path).expect("migrate v1 to v2");
-    assert_eq!(store.schema_version().expect("schema version"), 2);
+    let store = Storage::open(&db_path).expect("migrate v1 to v3");
+    assert_eq!(store.schema_version().expect("schema version"), 3);
     let loaded = store
         .latest_scan_report()
         .expect("read migrated report")
@@ -218,4 +218,82 @@ fn generation_rollback_and_settings_concurrency_work() {
         store.update_settings(&SettingsPatch::default(), 1),
         Err(StorageError::RevisionConflict)
     ));
+}
+
+#[test]
+fn integrity_baselines_canary_state_and_correlated_threats_persist_cleanly() {
+    use shieldplus_contracts::security_intel::{
+        CanaryState, CanaryStatus, IntegrityBaselineEntry, IntegrityBaselineStatus,
+        SignatureTrustStatus,
+    };
+
+    let store = Storage::open_in_memory().expect("open memory store");
+    let baseline = IntegrityBaselineEntry {
+        id: "base-1".to_owned(),
+        path: r"C:\Windows\System32\notepad.exe".to_owned(),
+        sha256: "deadbeef".to_owned(),
+        size_bytes: 1024,
+        signature_status: SignatureTrustStatus::Verified,
+        publisher: Some("Microsoft Windows".to_owned()),
+        status: IntegrityBaselineStatus::Healthy,
+        approved_at_unix_seconds: 100,
+        last_checked_unix_seconds: 100,
+    };
+    store
+        .upsert_integrity_baseline(&baseline)
+        .expect("save baseline");
+    assert_eq!(store.list_integrity_baselines().expect("list").len(), 1);
+    store
+        .update_integrity_baseline_status(
+            "base-1",
+            IntegrityBaselineStatus::ModifiedHash,
+            SignatureTrustStatus::Verified,
+            200,
+        )
+        .expect("update status");
+    assert_eq!(
+        store.list_integrity_baselines().expect("list")[0].status,
+        IntegrityBaselineStatus::ModifiedHash
+    );
+
+    let canary = CanaryState {
+        enabled: true,
+        directory: Some(r"C:\fixture\canary".to_owned()),
+        canary_files: vec![r"C:\fixture\canary\.shieldplus_canary_1.txt".to_owned()],
+        status: CanaryStatus::ArmedAlertOnly,
+        last_event_unix_seconds: None,
+        last_event_detail: None,
+    };
+    store.save_canary_state(&canary).expect("save canary");
+    assert!(store.get_canary_state().expect("get canary").enabled);
+
+    store
+        .record_correlated_finding(
+            r"C:\fixture\eicar.txt",
+            Some("samehash"),
+            "clamAv",
+            "Win.Test.EICAR",
+            "high",
+            100,
+        )
+        .expect("correlate clamav");
+    store
+        .record_correlated_finding(
+            r"C:\fixture\eicar.txt",
+            Some("samehash"),
+            "yaraX",
+            "Eicar_Test_Rule",
+            "high",
+            105,
+        )
+        .expect("correlate yarax");
+    let correlated = store.list_correlated_threats(10).expect("list correlated");
+    assert_eq!(correlated.len(), 1);
+    assert_eq!(correlated[0].engines.len(), 2);
+    assert_eq!(correlated[0].hit_count, 2);
+
+    store
+        .remove_integrity_baseline("base-1")
+        .expect("remove baseline");
+    assert_eq!(store.list_integrity_baselines().expect("empty").len(), 0);
 }

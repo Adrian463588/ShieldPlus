@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(test)]
+mod ai_tests;
+mod assistant;
 mod backend;
+mod ollama;
 mod pipe_client;
 
 use std::sync::atomic::Ordering;
@@ -165,7 +169,23 @@ fn main() -> tauri::Result<()> {
             backend::mark_notification_read,
             backend::get_settings,
             backend::update_settings,
-            backend::get_diagnostics
+            backend::get_diagnostics,
+            backend::get_advanced_security_overview,
+            backend::approve_integrity_baseline,
+            backend::remove_integrity_baseline,
+            backend::check_integrity_baselines,
+            backend::configure_canary_dir,
+            backend::inspect_file_static,
+            backend::preview_cleanup_with_options,
+            backend::empty_recycle_bin,
+            backend::get_hardware_metrics,
+            backend::list_installed_software,
+            backend::ollama_discover,
+            backend::ollama_probe_cloud,
+            backend::ollama_pull_model,
+            backend::ollama_cancel_active,
+            backend::assistant_chat,
+            backend::assistant_execute_action
         ])
         .run(tauri::generate_context!())
 }

@@ -1,12 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import {
+  assistantChat,
+  assistantExecuteAction,
   cancelScan,
+  emptyRecycleBin,
+  getAdvancedSecurityOverview,
+  getHardwareMetrics,
   getLastScan,
   getProtectionOverview,
   getRuntimeStatus,
   getScanHistory,
   getScanReport,
+  inspectFileStatic,
+  ollamaDiscover,
+  previewCleanupWithOptions,
   startQuickScan,
   startScan,
 } from './api';
@@ -79,5 +87,51 @@ describe('typed desktop API', () => {
 
     expect(invokeMock).toHaveBeenNthCalledWith(2, 'get_scan_history', { page: 2 });
     expect(invokeMock).toHaveBeenNthCalledWith(3, 'get_scan_report', { jobId: 'quick-7' });
+  });
+
+  it('invokes typed Ollama AI, Advanced Security, and Sprint 11 maintenance commands', async () => {
+    invokeMock.mockResolvedValue({} as never);
+    const onAiEvent = vi.fn();
+
+    await ollamaDiscover(false);
+    await assistantChat({ message: 'Quick scan', allowCloud: false }, onAiEvent);
+    await assistantExecuteAction(
+      {
+        action: {
+          kind: 'startQuickScan',
+          requiresConfirmation: true,
+          blockedInCloudMode: true,
+          targetPaths: [],
+          cleanupOptions: { includeRecycleBin: false, includeBrowserCache: false },
+          cleanupCandidateIds: [],
+          summary: 'Start quick scan',
+        },
+        userConfirmed: true,
+      },
+      false,
+    );
+    await getAdvancedSecurityOverview();
+    await inspectFileStatic('C:\\Windows\\System32\\notepad.exe');
+    await previewCleanupWithOptions({ includeRecycleBin: true, includeBrowserCache: true });
+    await emptyRecycleBin(true);
+    await getHardwareMetrics();
+
+    expect(invokeMock).toHaveBeenCalledWith('ollama_discover', { cloudEnabled: false });
+    expect(invokeMock).toHaveBeenCalledWith(
+      'assistant_chat',
+      expect.objectContaining({
+        request: { message: 'Quick scan', allowCloud: false },
+        onEvent: expect.any(Object),
+      }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith('get_advanced_security_overview');
+    expect(invokeMock).toHaveBeenCalledWith('inspect_file_static', {
+      path: 'C:\\Windows\\System32\\notepad.exe',
+    });
+    expect(invokeMock).toHaveBeenCalledWith('preview_cleanup_with_options', {
+      options: { includeRecycleBin: true, includeBrowserCache: true },
+    });
+    expect(invokeMock).toHaveBeenCalledWith('empty_recycle_bin', { confirmed: true });
+    expect(invokeMock).toHaveBeenCalledWith('get_hardware_metrics');
   });
 });

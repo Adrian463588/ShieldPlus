@@ -1,6 +1,7 @@
 #![cfg(windows)]
 
 pub mod fs;
+pub mod inspect;
 pub mod network;
 pub mod pipe;
 pub mod system;

@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  approveIntegrityBaseline,
+  checkIntegrityBaselines,
+  configureCanaryDir,
   deleteSchedule,
   dismissBehavioralAlert,
+  getAdvancedSecurityOverview,
   getProtectionOverview,
+  inspectFileStatic,
   readableApiError,
   remediateBehavioralAlert,
+  removeIntegrityBaseline,
   saveSchedule,
   scanRemovableDevice,
   setBehavioralMonitoring,
@@ -12,8 +18,10 @@ import {
   setResourceProfile,
   setUsbPolicy,
   triggerMonitoringReconcile,
+  type AdvancedSecurityOverview,
   type ProtectionOverview,
   type ResourceProfile,
+  type StaticPeInspection,
   type UsbPolicy,
 } from '../api';
 import { formatUnixTime } from './format';
@@ -39,29 +47,46 @@ export function ProtectionView({
   const [schedCadence, setSchedCadence] = useState<'daily' | 'weekly' | 'intervalHours'>('daily');
   const [schedHour, setSchedHour] = useState(2);
 
+  const [advData, setAdvData] = useState<AdvancedSecurityOverview | null>(null);
+  const [baselinePath, setBaselinePath] = useState('');
+  const [canaryDir, setCanaryDir] = useState('');
+  const [inspectPath, setInspectPath] = useState('C:\\Windows\\System32\\notepad.exe');
+  const [peResult, setPeResult] = useState<StaticPeInspection | null>(null);
+
   const reload = useCallback(async () => {
     if (!connected) {
       setData(null);
+      setAdvData(null);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      setData(await getProtectionOverview());
+      const [overview, advanced] = await Promise.all([
+        getProtectionOverview(),
+        getAdvancedSecurityOverview(),
+      ]);
+      setData(overview);
+      setAdvData(advanced);
+      if (advanced.canary.directory && !canaryDir) {
+        setCanaryDir(advanced.canary.directory);
+      }
     } catch (reason) {
       setError(readableApiError(reason, 'Unable to load protection settings.'));
     } finally {
       setLoading(false);
     }
-  }, [connected]);
+  }, [connected, canaryDir]);
 
   useEffect(() => {
     if (!connected) return;
     let cancelled = false;
-    void getProtectionOverview()
-      .then((res) => {
+    void Promise.all([getProtectionOverview(), getAdvancedSecurityOverview()])
+      .then(([res, adv]) => {
         if (!cancelled) {
           setData(res);
+          setAdvData(adv);
+          if (adv.canary.directory) setCanaryDir(adv.canary.directory);
           setError(null);
         }
       })
@@ -145,6 +170,7 @@ export function ProtectionView({
           ['usb', 'USB & External Drives'],
           ['behavior', 'Ransomware & Behavior'],
           ['schedules', 'Schedules'],
+          ['advanced', 'Integrity & Inspector'],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -459,6 +485,275 @@ export function ProtectionView({
                 </table>
               </div>
             )}
+          </section>
+        </>
+      ) : null}
+
+      {data && advData && tab === 'advanced' ? (
+        <>
+          <section className="surface-panel">
+            <div className="panel-header">
+              <div>
+                <h2 className="panel-title">Host Integrity Baselines</h2>
+                <p className="muted-note">
+                  Record SHA-256 &amp; Authenticode snapshots of critical binaries and detect later modification.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                onClick={async () => {
+                  setError(null);
+                  try {
+                    const updated = await checkIntegrityBaselines();
+                    setAdvData((prev) => (prev ? { ...prev, baselines: updated } : prev));
+                    setNotice('Integrity baselines verified.');
+                  } catch (reason) {
+                    setError(readableApiError(reason, 'Baseline check failed.'));
+                  }
+                }}
+              >
+                Verify baselines
+              </button>
+            </div>
+            <form
+              className="form-grid"
+              style={{ marginBottom: 12 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!baselinePath.trim()) return;
+                setError(null);
+                try {
+                  const updated = await approveIntegrityBaseline(baselinePath.trim());
+                  setAdvData((prev) => (prev ? { ...prev, baselines: updated } : prev));
+                  setBaselinePath('');
+                } catch (reason) {
+                  setError(readableApiError(reason, 'Failed recording baseline.'));
+                }
+              }}
+            >
+              <div className="field">
+                <label htmlFor="baseline-file-path">Executable or critical file path</label>
+                <input
+                  id="baseline-file-path"
+                  className="input"
+                  value={baselinePath}
+                  onChange={(e) => setBaselinePath(e.target.value)}
+                  placeholder="C:\Windows\System32\notepad.exe"
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={!baselinePath.trim()}>
+                Approve baseline
+              </button>
+            </form>
+            {advData.baselines.length === 0 ? (
+              <p className="muted-note">No host integrity baselines approved yet.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Path</th>
+                      <th>Status</th>
+                      <th>Trust</th>
+                      <th>SHA-256</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {advData.baselines.map((b) => (
+                      <tr key={b.id}>
+                        <td><code>{b.path}</code></td>
+                        <td>
+                          <span className={`badge ${b.status === 'healthy' ? 'badge-healthy' : 'badge-danger'}`}>
+                            {b.status}
+                          </span>
+                        </td>
+                        <td>{b.signatureStatus} {b.publisher ? `(${b.publisher})` : ''}</td>
+                        <td><code>{b.sha256.slice(0, 12)}…</code></td>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-danger"
+                            onClick={async () => {
+                              const updated = await removeIntegrityBaseline(b.id);
+                              setAdvData((prev) => (prev ? { ...prev, baselines: updated } : prev));
+                            }}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="surface-panel">
+            <div className="panel-header">
+              <div>
+                <h2 className="panel-title">Alert-Only Synthetic Canary Decoys</h2>
+                <p className="muted-note">
+                  Creates benign synthetic decoy files inside a chosen user folder to raise high-severity alerts when touched. Contains zero real secrets and never suspends processes.
+                </p>
+              </div>
+              <span className={`badge ${advData.canary.status === 'triggeredAlert' ? 'badge-danger' : advData.canary.enabled ? 'badge-healthy' : 'badge-neutral'}`}>
+                {advData.canary.status}
+              </span>
+            </div>
+            <div className="form-grid" style={{ marginBottom: 10 }}>
+              <div className="field">
+                <label htmlFor="canary-folder">Writable non-system folder</label>
+                <input
+                  id="canary-folder"
+                  className="input"
+                  value={canaryDir}
+                  onChange={(e) => setCanaryDir(e.target.value)}
+                  placeholder="C:\Users\...\Documents\CanaryDecoys"
+                />
+              </div>
+              <div className="row-actions" style={{ alignSelf: 'end' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!canaryDir.trim()}
+                  onClick={async () => {
+                    setError(null);
+                    try {
+                      setAdvData(await configureCanaryDir(canaryDir.trim(), true));
+                    } catch (reason) {
+                      setError(readableApiError(reason, 'Failed arming canary decoys.'));
+                    }
+                  }}
+                >
+                  Arm decoys
+                </button>
+                {advData.canary.enabled ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={async () => setAdvData(await configureCanaryDir(null, false))}
+                  >
+                    Disarm
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {advData.canary.lastEventDetail ? (
+              <div className="inline-alert info">{advData.canary.lastEventDetail}</div>
+            ) : null}
+          </section>
+
+          <section className="surface-panel">
+            <h2 className="panel-title">Static PE Header &amp; Authenticode Inspector</h2>
+            <p className="muted-note">
+              Inspects PE architecture, sections, and Windows Authenticode/Catalog signature trust read-only without executing the file.
+            </p>
+            <form
+              className="form-grid"
+              style={{ marginTop: 10, marginBottom: 12 }}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!inspectPath.trim()) return;
+                setError(null);
+                try {
+                  setPeResult(await inspectFileStatic(inspectPath.trim()));
+                } catch (reason) {
+                  setError(readableApiError(reason, 'Static inspection failed.'));
+                }
+              }}
+            >
+              <div className="field">
+                <label htmlFor="pe-inspect-path">Target binary path</label>
+                <input
+                  id="pe-inspect-path"
+                  className="input"
+                  value={inspectPath}
+                  onChange={(e) => setInspectPath(e.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={!inspectPath.trim()}>
+                Inspect file
+              </button>
+            </form>
+            {peResult ? (
+              <div className="kv-list">
+                <div className="kv-key">PE Format</div>
+                <div className="kv-val">
+                  {peResult.isPe ? `${peResult.machine ?? 'PE'} · ${peResult.is64Bit ? '64-bit' : '32-bit'} · ${peResult.subsystem ?? 'Unknown subsystem'}` : 'Non-PE file'}
+                </div>
+                <div className="kv-key">Signature &amp; Publisher</div>
+                <div className="kv-val">
+                  <span className={`badge ${peResult.signatureStatus === 'verified' ? 'badge-healthy' : 'badge-warning'}`}>
+                    {peResult.signatureStatus}
+                  </span>{' '}
+                  {peResult.publisher ?? 'No publisher certificate'}
+                </div>
+                <div className="kv-key">Sections ({peResult.sectionCount})</div>
+                <div className="kv-val"><code>{peResult.sectionNames.join(', ') || 'None'}</code></div>
+                <div className="kv-key">SHA-256</div>
+                <div className="kv-val"><code>{peResult.sha256}</code></div>
+              </div>
+            ) : null}
+          </section>
+
+          <section className="surface-panel">
+            <h2 className="panel-title">Correlated Detections &amp; Deferred Boundaries</h2>
+            {advData.correlatedThreats.length === 0 ? (
+              <p className="muted-note">No correlated multi-engine threat events recorded yet.</p>
+            ) : (
+              <div className="table-wrap" style={{ marginBottom: 12 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Subject</th>
+                      <th>Engines</th>
+                      <th>Hits</th>
+                      <th>Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {advData.correlatedThreats.map((c) => (
+                      <tr key={c.id}>
+                        <td><code>{c.subjectPath}</code></td>
+                        <td>{c.engines.join(', ')}</td>
+                        <td>{c.hitCount}</td>
+                        <td>{c.summary}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <details style={{ marginTop: 10 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                Reference repository audit ledger ({advData.repoAudits.length} audited) &amp; deferred capabilities
+              </summary>
+              <div className="table-wrap" style={{ marginTop: 10 }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Repository</th>
+                      <th>License</th>
+                      <th>Decision</th>
+                      <th>Features</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {advData.repoAudits.map((r) => (
+                      <tr key={r.repo}>
+                        <td><code>{r.repo}</code></td>
+                        <td>{r.licenseSpdx}</td>
+                        <td>{r.decision}</td>
+                        <td>{r.featureIds}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
           </section>
         </>
       ) : null}

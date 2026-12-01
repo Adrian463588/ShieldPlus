@@ -16,7 +16,8 @@ try {
     npm --prefix apps/desktop run tauri:release
     if ($LASTEXITCODE -ne 0) { throw "tauri:release failed." }
 
-    $EvidenceDir = Join-Path $RepoRoot "revisions/Revision_13/evidence"
+    $RevRel = if ($env:SHIELDPLUS_REVISION_DIR) { $env:SHIELDPLUS_REVISION_DIR } else { "revisions/Revision_14" }
+    $EvidenceDir = Join-Path $RepoRoot (Join-Path $RevRel "evidence")
     New-Item -ItemType Directory -Force -Path $EvidenceDir | Out-Null
 
     $Artifacts = @(

@@ -114,7 +114,7 @@ textarea {
   border-top: 1px solid var(--border-subtle);
   border-left: 1px solid var(--border-subtle);
   border-top-left-radius: 14px;
-  padding: 20px 26px 24px;
+  padding: 20px 26px 84px;
   min-width: 0;
 }
 
@@ -669,5 +669,191 @@ textarea {
   *::after {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+.meter-track {
+  margin-top: 6px;
+  height: 8px;
+  width: 100%;
+  max-width: 320px;
+  border-radius: 999px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width var(--motion-page) ease;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.assistant-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 40px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: var(--surface-shadow), var(--clay-inset);
+}
+
+.assistant-fab:hover {
+  background: var(--surface-raised);
+  border-color: var(--primary);
+}
+
+.assistant-fab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.assistant-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--unknown);
+}
+
+.assistant-status-dot.ready {
+  background: var(--success);
+}
+
+.assistant-drawer {
+  position: fixed;
+  right: 20px;
+  bottom: 92px;
+  width: min(392px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - 124px));
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-large);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 10px 28px rgb(21 27 35 / 16%);
+  overflow: hidden;
+}
+
+.assistant-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.assistant-drawer-header .row-actions {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
+.assistant-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.assistant-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.assistant-empty {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.assistant-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.assistant-msg.user {
+  align-items: flex-end;
+}
+
+.assistant-msg.assistant {
+  align-items: flex-start;
+}
+
+.assistant-msg-bubble {
+  max-width: 90%;
+  padding: 8px 12px;
+  border-radius: var(--radius-medium);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.assistant-msg.user .assistant-msg-bubble {
+  background: var(--selected);
+  border-color: var(--border);
+}
+
+.assistant-proposal-card {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-medium);
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  font-size: 13px;
+}
+
+.assistant-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.assistant-input-bar {
+  display: flex;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+@media (max-width: 640px) {
+  .assistant-fab {
+    right: 12px;
+    bottom: 14px;
+  }
+
+  .assistant-drawer {
+    right: 12px;
+    bottom: 66px;
+    width: calc(100vw - 24px);
+    max-height: calc(100vh - 90px);
   }
 }

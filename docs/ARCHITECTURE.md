@@ -231,3 +231,8 @@ S2 ReadDirectoryChangesW/notify and device notifications with reconciliation; no
 
 ## Failure model
 Engine offline/stale -> degraded, worker crash -> partial job with bounded retry, event overflow -> rescan, IPC unavailable -> disconnected UI, update failure -> known-good generation, firewall failure -> rollback own transaction, DB corruption -> safe recovery/export; no green protection status on unknown. Minifilter fail-open/fail-closed choice requires explicit threat/availability review, bounded timeout and audit; default early release no kernel enforcement.
+
+## Sprint 08–12 Local AI & Security Expansion (`Revision 14`)
+- **Ollama Boundary (`E10`–`E11`)**: Unprivileged `shieldplus-desktop` calls loopback `http://127.0.0.1:11434` (`no_proxy`, `Policy::none()`, context clamped `2048..=4096`, max 1 stream). `shieldplus-service` remains offline from AI APIs and owns all OS/SQLite actions via validated `ServiceOperation` frames.
+- **Security Intelligence (`E12`)**: Adds user-authorized Integrity Baselines, alert-only synthetic Canary decoys, bounded PE + WinTrust/Catalog inspection (`inspect.rs`), and deduplicated cross-engine threat correlation in SQLite v3. Sigma/Suricata/ML/minifilter remain explicitly deferred (`E12-F06`).
+- **Windows Maintenance (`E13`)**: Adds opt-in Edge/Chrome `Cache_Data`-only & Recycle Bin previews (`SHEmptyRecycleBinW` gated by `confirmed: true`), Win32 + DXGI hardware metrics (reporting thermal sensors `Unknown` without unverified drivers), and publisher-enriched software inventory.

@@ -21,3 +21,10 @@ This slice is opened by the unprivileged Tauri backend under the application dat
 
 ## Revision 02 alignment
 Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.
+
+## Schema v3 Additions (`Revision 14`)
+
+SQLite `user_version = 3` preserves `v1`/`v2` tables transactionally (`IMMEDIATE` transaction) and adds:
+- `integrity_baseline(id, path UNIQUE, sha256, size_bytes, signature_status, publisher, status, approved_at, last_checked_at)` — stores user-approved SHA-256 + Authenticode baseline snapshots (`E12-F02`).
+- `canary_state(id, enabled, directory, canary_files_json, status, last_event_unix, last_event_detail)` — stores alert-only synthetic canary decoy configuration and trigger state (`E12-F03`).
+- `correlated_threat(id, dedup_key UNIQUE, subject_path, sha256, engines_json, severity, hit_count, first_seen_unix, last_seen_unix, summary)` — deduplicates detections across ClamAV, YARA-X, Integrity Baselines, and Canary decoys (`E12-F05`).

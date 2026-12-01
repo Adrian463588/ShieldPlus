@@ -2,10 +2,17 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   getDiagnostics,
   getSettings,
+  ollamaCancelActive,
+  ollamaDiscover,
+  ollamaProbeCloud,
+  ollamaPullModel,
   readableApiError,
   updateSettings,
   type AppSettings,
   type DiagnosticsSnapshot,
+  type OllamaCloudState,
+  type OllamaDiscoveryStatus,
+  type OllamaPullProgress,
 } from '../api';
 
 export type ThemeChoice = 'system' | 'light' | 'dark';
@@ -14,18 +21,64 @@ export function SettingsView({
   connected,
   theme,
   language,
+  selectedModel,
+  allowCloud,
   onThemeChange,
   onLanguageChange,
+  onAiConfigChange,
 }: {
   connected: boolean;
   theme: ThemeChoice;
   language: 'en' | 'id';
+  selectedModel: string | null;
+  allowCloud: boolean;
   onThemeChange: (next: ThemeChoice) => void;
   onLanguageChange: (next: 'en' | 'id') => void;
+  onAiConfigChange: (model: string | null, allowCloud: boolean) => void;
 }) {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ollama, setOllama] = useState<OllamaDiscoveryStatus | null>(null);
+  const [ollamaBusy, setOllamaBusy] = useState(false);
+  const [pullTag, setPullTag] = useState('gemma4:e2b');
+  const [pullConsent, setPullConsent] = useState(false);
+  const [pullProg, setPullProg] = useState<OllamaPullProgress | null>(null);
+  const [cloudProbe, setCloudProbe] = useState<{ state: OllamaCloudState; detail: string } | null>(null);
+
+  const refreshOllama = useCallback(async () => {
+    setOllamaBusy(true);
+    try {
+      const status = await ollamaDiscover(allowCloud);
+      setOllama(status);
+      if (!selectedModel && status.activeModel) {
+        onAiConfigChange(status.activeModel, allowCloud);
+      }
+    } catch (reason) {
+      setError(readableApiError(reason, 'Ollama loopback discovery failed.'));
+    } finally {
+      setOllamaBusy(false);
+    }
+  }, [allowCloud, onAiConfigChange, selectedModel]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void ollamaDiscover(allowCloud)
+      .then((status) => {
+        if (!cancelled) {
+          setOllama(status);
+          if (!selectedModel && status.activeModel) {
+            onAiConfigChange(status.activeModel, allowCloud);
+          }
+        }
+      })
+      .catch(() => {
+        /* local discovery stays optional on initial mount */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [allowCloud, onAiConfigChange, selectedModel]);
 
   const reload = useCallback(() => {
     if (!connected) return;
@@ -183,6 +236,136 @@ export function SettingsView({
         ) : (
           <p className="muted-note">Local-first Windows security suite. Microsoft Defender stays enabled unless you configure policies separately.</p>
         )}
+      </section>
+
+      <section className="surface-panel">
+        <div className="panel-header">
+          <div>
+            <h2 className="panel-title">Local AI Assistant (Ollama)</h2>
+            <p className="muted-note">
+              Reuses existing local Ollama models on <code>127.0.0.1:11434</code> without login or mandatory downloads.
+            </p>
+          </div>
+          <button type="button" className="btn btn-compact" disabled={ollamaBusy} onClick={() => void refreshOllama()}>
+            {ollamaBusy ? 'Checking...' : 'Detect Ollama'}
+          </button>
+        </div>
+
+        {ollama ? (
+          <div className="kv-list" style={{ marginBottom: 14 }}>
+            <div className="kv-key">Runtime state</div>
+            <div className="kv-val">
+              <span className={`badge ${ollama.installState === 'healthy' ? 'badge-healthy' : 'badge-warning'}`}>
+                {ollama.installState}
+              </span>{' '}
+              {ollama.version ? `v${ollama.version}` : ollama.lastError ?? ''}
+            </div>
+            <div className="kv-key">Detected binary / store</div>
+            <div className="kv-val">
+              <code>{ollama.binaryPath ?? 'Not found in PATH'}</code>
+              {ollama.modelsDirOverride ? ` · OLLAMA_MODELS=${ollama.modelsDirOverride}` : ''}
+            </div>
+            <div className="kv-key">Active local model</div>
+            <div className="kv-val">
+              {ollama.localModels.length > 0 ? (
+                <select
+                  aria-label="Select local Ollama model"
+                  className="select"
+                  value={selectedModel ?? ollama.activeModel ?? ollama.recommendedDefaultModel}
+                  onChange={(e) => onAiConfigChange(e.target.value, allowCloud)}
+                >
+                  {ollama.localModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name} ({m.compatibility})
+                    </option>
+                  ))}
+                  {allowCloud
+                    ? ollama.cloudModels.map((m) => (
+                        <option key={m.name} value={m.name}>
+                          {m.name} (cloud chat-only)
+                        </option>
+                      ))
+                    : null}
+                </select>
+              ) : (
+                'No local models detected'
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="form-grid" style={{ marginBottom: 14 }}>
+          <div className="field">
+            <label htmlFor="ollama-pull-tag">Optional model pull (requires consent)</label>
+            <input
+              id="ollama-pull-tag"
+              className="input"
+              value={pullTag}
+              onChange={(e) => setPullTag(e.target.value)}
+              placeholder="gemma4:e2b"
+            />
+          </div>
+          <label className="check-row" style={{ alignSelf: 'end', paddingBottom: 8 }}>
+            <input type="checkbox" checked={pullConsent} onChange={(e) => setPullConsent(e.target.checked)} />
+            <span>I consent to download this model from Ollama</span>
+          </label>
+          <div className="row-actions" style={{ alignSelf: 'end' }}>
+            <button
+              type="button"
+              className="btn"
+              disabled={!pullConsent || !pullTag.trim()}
+              onClick={async () => {
+                setError(null);
+                try {
+                  await ollamaPullModel(pullTag.trim(), true, setPullProg);
+                  await refreshOllama();
+                } catch (reason) {
+                  setError(readableApiError(reason, 'Model download failed.'));
+                }
+              }}
+            >
+              Download model
+            </button>
+            {pullProg && !pullProg.done ? (
+              <button type="button" className="btn btn-danger" onClick={() => void ollamaCancelActive()}>
+                Cancel
+              </button>
+            ) : null}
+          </div>
+        </div>
+        {pullProg ? (
+          <p className="muted-note" style={{ marginBottom: 10 }}>
+            Pull {pullProg.model}: {pullProg.status} ({pullProg.completedBytes} / {pullProg.totalBytes} bytes)
+          </p>
+        ) : null}
+
+        <div className="surface-panel" style={{ padding: 12 }}>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={allowCloud}
+              onChange={(e) => onAiConfigChange(selectedModel, e.target.checked)}
+            />
+            <span>Enable opt-in Cloud Ollama models (chat &amp; explanations only; local host mutations stay blocked)</span>
+          </label>
+          {allowCloud ? (
+            <div className="row-actions" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={async () => {
+                  const target =
+                    ollama?.cloudModels[0]?.name ?? selectedModel ?? 'gemma4:latest';
+                  const [state, detail] = await ollamaProbeCloud(target, true);
+                  setCloudProbe({ state, detail });
+                }}
+              >
+                Verify Cloud Sign-In
+              </button>
+              {cloudProbe ? <span className="muted-note">{cloudProbe.state}: {cloudProbe.detail}</span> : null}
+            </div>
+          ) : null}
+        </div>
       </section>
     </div>
   );

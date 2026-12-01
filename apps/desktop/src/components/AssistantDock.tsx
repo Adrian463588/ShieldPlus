@@ -1,0 +1,372 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  assistantChat,
+  assistantExecuteAction,
+  ollamaCancelActive,
+  readableApiError,
+  type AssistantActionResult,
+  type AssistantIntentProposal,
+  type AssistantStreamEvent,
+} from '../api';
+import type { NavId } from '../screens';
+
+type ChatMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  proposal?: AssistantIntentProposal | null;
+  fallbackNotice?: string | null;
+  policyBlockedReason?: string | null;
+  usedModel?: string | null;
+  usedCloud?: boolean;
+  latencyMs?: number | null;
+  executionResult?: AssistantActionResult | null;
+};
+
+const QUICK_CHIPS_EN = [
+  { label: 'Quick scan', prompt: 'Run a quick scan' },
+  { label: 'Cleanup preview', prompt: 'Preview cleanup for temporary files' },
+  { label: 'Hardware health', prompt: 'Check hardware CPU, RAM, and GPU status' },
+  { label: 'Windows updates', prompt: 'Check Windows updates' },
+];
+
+const QUICK_CHIPS_ID = [
+  { label: 'Pindai cepat', prompt: 'Jalankan pindai cepat sekarang' },
+  { label: 'Pratinjau bersih', prompt: 'Periksa pembersihan file sementara' },
+  { label: 'Kesehatan hardware', prompt: 'Periksa status perangkat keras CPU, RAM, dan GPU' },
+  { label: 'Pembaruan Windows', prompt: 'Periksa pembaruan Windows' },
+];
+
+function routeForAction(kind: AssistantIntentProposal['kind']): { nav: NavId; tab?: string } | null {
+  switch (kind) {
+    case 'startQuickScan':
+    case 'startFullScan':
+    case 'startCustomScan':
+    case 'cancelActiveScan':
+    case 'getLastScan':
+      return { nav: 'scan', tab: 'run' };
+    case 'runFreshclamUpdate':
+      return { nav: 'scan', tab: 'updates' };
+    case 'previewCleanup':
+    case 'executeCleanup':
+    case 'emptyRecycleBin':
+      return { nav: 'utilities', tab: 'cleanup' };
+    case 'getStorageAnalysis':
+      return { nav: 'utilities', tab: 'storage' };
+    case 'getStartupItems':
+    case 'setStartupItemEnabled':
+      return { nav: 'utilities', tab: 'startup' };
+    case 'getHardwareMetrics':
+    case 'getInstalledSoftware':
+      return { nav: 'utilities', tab: 'hardware' };
+    case 'checkWindowsUpdates':
+      return { nav: 'utilities', tab: 'updates' };
+    case 'approveIntegrityBaseline':
+    case 'checkIntegrityBaselines':
+    case 'getAdvancedSecurityOverview':
+      return { nav: 'protection', tab: 'advanced' };
+    case 'getProtectionOverview':
+      return { nav: 'protection', tab: 'monitoring' };
+    default:
+      return null;
+  }
+}
+
+export function AssistantDock({
+  language,
+  selectedModel,
+  allowCloud,
+  ollamaHealthy,
+  onNavigate,
+  onRefreshStatus,
+}: {
+  language: 'en' | 'id';
+  selectedModel: string | null;
+  allowCloud: boolean;
+  ollamaHealthy: boolean;
+  onNavigate: (nav: NavId, tab?: string) => void;
+  onRefreshStatus: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [input, setInput] = useState('');
+  const [streaming, setStreaming] = useState(false);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const launcherRef = useRef<HTMLButtonElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const msgCounterRef = useRef(0);
+
+  const chips = language === 'id' ? QUICK_CHIPS_ID : QUICK_CHIPS_EN;
+
+  useEffect(() => {
+    if (!open) return;
+    inputRef.current?.focus();
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setOpen(false);
+        launcherRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+
+  const sendPrompt = async (promptText: string) => {
+    const trimmed = promptText.trim();
+    if (!trimmed || streaming) return;
+    setError(null);
+    setInput('');
+    msgCounterRef.current += 1;
+    const userMsg: ChatMessage = { id: `u-${msgCounterRef.current}`, role: 'user', text: trimmed };
+    msgCounterRef.current += 1;
+    const assistantId = `a-${msgCounterRef.current}`;
+    const recentTurns = messages.slice(-6).map((m) => ({ role: m.role, content: m.text }));
+    setMessages((prev) => [...prev, userMsg, { id: assistantId, role: 'assistant', text: '' }]);
+    setStreaming(true);
+
+    const handleStream = (ev: AssistantStreamEvent) => {
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === assistantId
+            ? {
+                ...item,
+                text: ev.tokenDelta ? item.text + ev.tokenDelta : item.text,
+                proposal: ev.proposedAction ?? item.proposal,
+                fallbackNotice: ev.fallbackNotice ?? item.fallbackNotice,
+                policyBlockedReason: ev.policyBlockedReason ?? item.policyBlockedReason,
+                usedModel: ev.usedModel ?? item.usedModel,
+                usedCloud: ev.usedCloud,
+                latencyMs: ev.latencyMs ?? item.latencyMs,
+              }
+            : item,
+        ),
+      );
+    };
+
+    try {
+      const doneEvent = await assistantChat(
+        {
+          message: trimmed,
+          language,
+          model: selectedModel,
+          allowCloud,
+          maxContextTokens: 3072,
+          recentTurns,
+        },
+        handleStream,
+      );
+      if (
+        doneEvent.proposedAction &&
+        !doneEvent.proposedAction.requiresConfirmation &&
+        !(doneEvent.usedCloud && doneEvent.proposedAction.blockedInCloudMode)
+      ) {
+        const execRes = await assistantExecuteAction(
+          { action: doneEvent.proposedAction, userConfirmed: false },
+          doneEvent.usedCloud,
+        );
+        setMessages((prev) =>
+          prev.map((item) => (item.id === assistantId ? { ...item, executionResult: execRes } : item)),
+        );
+        onRefreshStatus();
+      }
+    } catch (reason) {
+      setError(readableApiError(reason, language === 'id' ? 'Asisten AI gagal merespons.' : 'Assistant failed to respond.'));
+    } finally {
+      setStreaming(false);
+    }
+  };
+
+  const confirmAndExecute = async (msgId: string, proposal: AssistantIntentProposal, usedCloud: boolean) => {
+    setError(null);
+    try {
+      const res = await assistantExecuteAction(
+        { action: proposal, userConfirmed: true },
+        usedCloud || allowCloud,
+      );
+      setMessages((prev) =>
+        prev.map((m) => (m.id === msgId ? { ...m, executionResult: res } : m)),
+      );
+      onRefreshStatus();
+      const target = routeForAction(proposal.kind);
+      if (target) onNavigate(target.nav, target.tab);
+    } catch (reason) {
+      setError(readableApiError(reason, 'Action execution failed.'));
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={launcherRef}
+        type="button"
+        className="assistant-fab"
+        aria-expanded={open}
+        aria-controls="shieldplus-assistant-drawer"
+        aria-label={language === 'id' ? 'Buka Asisten ShieldPlus' : 'Open ShieldPlus Assistant'}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9L12 3z" />
+          <path d="M19 16l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" />
+        </svg>
+        <span>{language === 'id' ? 'Asisten' : 'Assistant'}</span>
+        <span className={`assistant-status-dot ${ollamaHealthy ? 'ready' : 'fallback'}`} aria-hidden="true" />
+      </button>
+
+      {open ? (
+        <aside
+          id="shieldplus-assistant-drawer"
+          className="assistant-drawer"
+          role="dialog"
+          aria-modal="false"
+          aria-label={language === 'id' ? 'Asisten ShieldPlus' : 'ShieldPlus Assistant'}
+        >
+          <div className="assistant-drawer-header">
+            <div>
+              <strong>{language === 'id' ? 'Asisten ShieldPlus' : 'ShieldPlus Assistant'}</strong>
+              <p className="assistant-subtitle">
+                {ollamaHealthy
+                  ? `${selectedModel ?? 'gemma4:e2b'}${allowCloud ? ' · Cloud enabled (chat-only)' : ' · Local'}`
+                  : language === 'id'
+                    ? 'Mode aman offline (tanpa Ollama)'
+                    : 'Safe local intent matching (Ollama off)'}
+              </p>
+            </div>
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() => {
+                  setOpen(false);
+                  onNavigate('settings');
+                }}
+              >
+                {language === 'id' ? 'Model' : 'Setup'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-compact"
+                aria-label="Close Assistant"
+                onClick={() => {
+                  setOpen(false);
+                  launcherRef.current?.focus();
+                }}
+              >
+                ×
+              </button>
+            </div>
+          </div>
+
+          <div className="assistant-messages" role="log" aria-live="polite">
+            {messages.length === 0 ? (
+              <div className="assistant-empty">
+                <p>
+                  {language === 'id'
+                    ? 'Tanyakan status keamanan atau minta tindakan seperti pindai cepat, pratinjau bersih, atau cek hardware.'
+                    : 'Ask about Windows security or request safe actions like Quick Scan, cleanup preview, or hardware status.'}
+                </p>
+                <div className="chip-row">
+                  {chips.map((c) => (
+                    <button
+                      key={c.label}
+                      type="button"
+                      className="btn btn-compact"
+                      onClick={() => void sendPrompt(c.prompt)}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((m) => (
+                <div key={m.id} className={`assistant-msg ${m.role}`}>
+                  <div className="assistant-msg-bubble">
+                    {m.text || (m.role === 'assistant' && streaming ? '...' : '')}
+                  </div>
+                  {m.fallbackNotice ? (
+                    <div className="inline-alert info">{m.fallbackNotice}</div>
+                  ) : null}
+                  {m.policyBlockedReason ? (
+                    <div className="inline-alert error" role="alert">{m.policyBlockedReason}</div>
+                  ) : null}
+                  {m.proposal ? (
+                    <div className="assistant-proposal-card">
+                      <div className="kv-key">{m.proposal.kind}</div>
+                      <p style={{ margin: '4px 0 8px' }}>{m.proposal.summary}</p>
+                      {m.proposal.targetPaths.length > 0 ? (
+                        <p className="muted-note" style={{ marginBottom: 8 }}>
+                          <code>{m.proposal.targetPaths.join(', ')}</code>
+                        </p>
+                      ) : null}
+                      {m.executionResult ? (
+                        <div className="inline-alert info">
+                          {m.executionResult.summary}
+                        </div>
+                      ) : m.proposal.requiresConfirmation ? (
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn btn-compact btn-primary"
+                            disabled={allowCloud && m.proposal.blockedInCloudMode}
+                            onClick={() => void confirmAndExecute(m.id, m.proposal!, Boolean(m.usedCloud))}
+                          >
+                            {language === 'id' ? 'Konfirmasi & Jalankan' : 'Confirm & Run'}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-compact"
+                            onClick={() =>
+                              setMessages((prev) =>
+                                prev.map((x) => (x.id === m.id ? { ...x, proposal: null } : x)),
+                              )
+                            }
+                          >
+                            {language === 'id' ? 'Batal' : 'Dismiss'}
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {m.role === 'assistant' && (m.usedModel || m.latencyMs != null) ? (
+                    <span className="assistant-meta">
+                      {m.usedModel ?? 'local-rules'} {m.latencyMs != null ? `· ${m.latencyMs} ms` : ''}
+                    </span>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
+
+          {error ? <div className="inline-alert error" role="alert" style={{ margin: '0 12px 8px' }}>{error}</div> : null}
+
+          <form
+            className="assistant-input-bar"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void sendPrompt(input);
+            }}
+          >
+            <input
+              ref={inputRef}
+              className="input"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={language === 'id' ? 'Tulis perintah atau pertanyaan...' : 'Ask ShieldPlus or type an action...'}
+              aria-label={language === 'id' ? 'Pesan asisten' : 'Assistant message'}
+            />
+            {streaming ? (
+              <button type="button" className="btn btn-compact btn-danger" onClick={() => void ollamaCancelActive()}>
+                {language === 'id' ? 'Henti' : 'Stop'}
+              </button>
+            ) : (
+              <button type="submit" className="btn btn-compact btn-primary" disabled={!input.trim()}>
+                {language === 'id' ? 'Kirim' : 'Send'}
+              </button>
+            )}
+          </form>
+        </aside>
+      ) : null}
+    </>
+  );
+}

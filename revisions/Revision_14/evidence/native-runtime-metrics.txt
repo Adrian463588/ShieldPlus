@@ -1,0 +1,10 @@
+# ShieldPlus Revision 14 — Live Native Release Runtime & Concurrency Metrics
+NSIS clean + in-place install: exit=0, installed_files=15 at %LOCALAPPDATA%\ShieldPlus
+NSIS silent uninstall: exit=0, install folder completely removed (Test-Path == False)
+Release service startup + first named-pipe IPC roundtrip: 448.1 ms (RSS idle=23.19 MB)
+Win32 Hardware Telemetry: CPU=31%, RAM=51% (39.4 GB), GPU=NVIDIA GeForce RTX 2060, Disks=3, Temp=Unknown
+Installed Software Registry Inventory: 500 deduplicated entries (with publisher metadata)
+Static PE + Trust Check (notepad.exe): isPe=True, 64bit=True, sig=verified, publisher=Microsoft Windows
+Integrity Baseline live test: approved + drift detected (modifiedHash)
+Repo audits returned: 10; deferred notes: 3
+Concurrent Scan + Ollama gemma4:e2b contention: scan=61 files verdict=detected, Ollama response under scan=40853.8 ms (), post-scan service RSS=29.59 MB

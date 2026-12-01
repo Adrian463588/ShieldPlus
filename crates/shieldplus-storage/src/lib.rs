@@ -25,6 +25,10 @@ use shieldplus_contracts::{
         SCAN_HISTORY_PAGE_SIZE, ScanEngine, ScanHistoryEntry, ScanHistoryPage, ScanJobStatus,
         ScanMode, ScanReport, ScanVerdict, UpdateChannel, UpdateGeneration, UpdateJobSummary,
     },
+    security_intel::{
+        CanaryState, CanaryStatus, CorrelatedThreatRecord, IntegrityBaselineEntry,
+        IntegrityBaselineStatus, SignatureTrustStatus,
+    },
 };
 use uuid::Uuid;
 
@@ -1618,6 +1622,304 @@ impl Storage {
         Ok(rev.and_then(|v| u64::try_from(v).ok()).unwrap_or(1))
     }
 
+    /// Saves or updates an approved host integrity baseline entry (`E12-F02`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL or integer range failures.
+    pub fn upsert_integrity_baseline(
+        &self,
+        entry: &IntegrityBaselineEntry,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO integrity_baseline (
+                id, path, sha256, size_bytes, signature_status, publisher, status, approved_at, last_checked_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT(path) DO UPDATE SET
+                id = excluded.id,
+                sha256 = excluded.sha256,
+                size_bytes = excluded.size_bytes,
+                signature_status = excluded.signature_status,
+                publisher = excluded.publisher,
+                status = excluded.status,
+                approved_at = excluded.approved_at,
+                last_checked_at = excluded.last_checked_at",
+            params![
+                entry.id,
+                entry.path,
+                entry.sha256,
+                sqlite_int(entry.size_bytes)?,
+                sig_status_name(entry.signature_status),
+                entry.publisher,
+                baseline_status_name(entry.status),
+                sqlite_int(entry.approved_at_unix_seconds)?,
+                sqlite_int(entry.last_checked_unix_seconds)?,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Lists all configured host integrity baselines ordered by approval time (`E12-F02`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL query failures.
+    pub fn list_integrity_baselines(&self) -> Result<Vec<IntegrityBaselineEntry>, StorageError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, path, sha256, size_bytes, signature_status, publisher, status, approved_at, last_checked_at
+             FROM integrity_baseline
+             ORDER BY approved_at DESC, path ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let sig_s: String = row.get(4)?;
+            let status_s: String = row.get(6)?;
+            Ok(IntegrityBaselineEntry {
+                id: row.get(0)?,
+                path: row.get(1)?,
+                sha256: row.get(2)?,
+                size_bytes: u64::try_from(row.get::<_, i64>(3)?).unwrap_or(0),
+                signature_status: parse_sig_status(&sig_s),
+                publisher: row.get(5)?,
+                status: parse_baseline_status(&status_s),
+                approved_at_unix_seconds: u64::try_from(row.get::<_, i64>(7)?).unwrap_or(0),
+                last_checked_unix_seconds: u64::try_from(row.get::<_, i64>(8)?).unwrap_or(0),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Updates status and signature trust metadata of an integrity baseline (`E12-F02`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` if row not found or SQL fails.
+    pub fn update_integrity_baseline_status(
+        &self,
+        id: &str,
+        status: IntegrityBaselineStatus,
+        signature_status: SignatureTrustStatus,
+        checked_at_unix_seconds: u64,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let affected = tx.execute(
+            "UPDATE integrity_baseline SET status = ?1, signature_status = ?2, last_checked_at = ?3 WHERE id = ?4",
+            params![
+                baseline_status_name(status),
+                sig_status_name(signature_status),
+                sqlite_int(checked_at_unix_seconds)?,
+                id,
+            ],
+        )?;
+        if affected == 0 {
+            return Err(StorageError::NotFound);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Deletes a host integrity baseline entry by ID (`E12-F02`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` if missing or SQL fails.
+    pub fn remove_integrity_baseline(&self, id: &str) -> Result<(), StorageError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let affected = tx.execute("DELETE FROM integrity_baseline WHERE id = ?1", params![id])?;
+        if affected == 0 {
+            return Err(StorageError::NotFound);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Saves the alert-only synthetic canary decoy configuration and state (`E12-F03`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL or serialization failure.
+    pub fn save_canary_state(&self, state: &CanaryState) -> Result<(), StorageError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let files_json = serde_json::to_string(&state.canary_files)?;
+        let last_event = state.last_event_unix_seconds.map(sqlite_int).transpose()?;
+        tx.execute(
+            "INSERT INTO canary_state (
+                id, enabled, directory, canary_files_json, status, last_event_unix, last_event_detail
+            ) VALUES ('default', ?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(id) DO UPDATE SET
+                enabled = excluded.enabled,
+                directory = excluded.directory,
+                canary_files_json = excluded.canary_files_json,
+                status = excluded.status,
+                last_event_unix = excluded.last_event_unix,
+                last_event_detail = excluded.last_event_detail",
+            params![
+                i64::from(state.enabled),
+                state.directory,
+                files_json,
+                canary_status_name(state.status),
+                last_event,
+                state.last_event_detail,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Loads the synthetic canary decoy state (`E12-F03`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL or JSON error.
+    pub fn get_canary_state(&self) -> Result<CanaryState, StorageError> {
+        let conn = self.lock_conn()?;
+        let row: Option<CanaryState> = conn
+            .query_row(
+                "SELECT enabled, directory, canary_files_json, status, last_event_unix, last_event_detail
+                 FROM canary_state WHERE id = 'default'",
+                [],
+                |r| {
+                    let enabled: i64 = r.get(0)?;
+                    let files_json: String = r.get(2)?;
+                    let status_s: String = r.get(3)?;
+                    let last_unix: Option<i64> = r.get(4)?;
+                    let canary_files: Vec<String> = serde_json::from_str(&files_json).unwrap_or_default();
+                    Ok(CanaryState {
+                        enabled: enabled != 0,
+                        directory: r.get(1)?,
+                        canary_files,
+                        status: parse_canary_status(&status_s),
+                        last_event_unix_seconds: last_unix.and_then(|v| u64::try_from(v).ok()),
+                        last_event_detail: r.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row.unwrap_or(CanaryState {
+            enabled: false,
+            directory: None,
+            canary_files: Vec::new(),
+            status: CanaryStatus::Inactive,
+            last_event_unix_seconds: None,
+            last_event_detail: None,
+        }))
+    }
+
+    /// Records and deduplicates a detection across engines/monitors using SHA-256 or path (`E12-F05`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL or JSON failures.
+    pub fn record_correlated_finding(
+        &self,
+        subject_path: &str,
+        sha256: Option<&str>,
+        engine: &str,
+        signature: &str,
+        severity: &str,
+        seen_unix_seconds: u64,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let dedup_key = sha256.filter(|s| !s.trim().is_empty()).map_or_else(
+            || subject_path.to_ascii_lowercase(),
+            str::to_ascii_lowercase,
+        );
+        let existing: Option<(String, String, String, i64)> = tx
+            .query_row(
+                "SELECT id, engines_json, severity, hit_count FROM correlated_threat WHERE dedup_key = ?1",
+                params![dedup_key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+
+        let seen_i64 = sqlite_int(seen_unix_seconds)?;
+        if let Some((id, engines_json, prev_sev, hit_count)) = existing {
+            let mut engines: Vec<String> = serde_json::from_str(&engines_json).unwrap_or_default();
+            if !engines.iter().any(|e| e.eq_ignore_ascii_case(engine)) {
+                engines.push(engine.to_owned());
+            }
+            let merged_sev = max_severity(&prev_sev, severity).to_owned();
+            let new_hits = hit_count.saturating_add(1);
+            let summary = format!(
+                "{signature} correlated across {} engine(s) ({new_hits} hit(s))",
+                engines.len()
+            );
+            tx.execute(
+                "UPDATE correlated_threat
+                 SET subject_path = ?1, sha256 = COALESCE(?2, sha256), engines_json = ?3, severity = ?4,
+                     hit_count = ?5, last_seen_unix = ?6, summary = ?7
+                 WHERE id = ?8",
+                params![
+                    subject_path,
+                    sha256,
+                    serde_json::to_string(&engines)?,
+                    merged_sev,
+                    new_hits,
+                    seen_i64,
+                    summary,
+                    id,
+                ],
+            )?;
+        } else {
+            let id = format!("corr-{}", Uuid::new_v4());
+            let engines = vec![engine.to_owned()];
+            let summary = format!("{signature} observed by {engine}");
+            tx.execute(
+                "INSERT INTO correlated_threat (
+                    id, dedup_key, subject_path, sha256, engines_json, severity, hit_count,
+                    first_seen_unix, last_seen_unix, summary
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?8)",
+                params![
+                    id,
+                    dedup_key,
+                    subject_path,
+                    sha256,
+                    serde_json::to_string(&engines)?,
+                    severity,
+                    seen_i64,
+                    summary,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Lists deduplicated cross-engine threat correlation records newest-first (`E12-F05`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL or JSON error.
+    pub fn list_correlated_threats(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<CorrelatedThreatRecord>, StorageError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, dedup_key, subject_path, sha256, engines_json, severity, hit_count,
+                    first_seen_unix, last_seen_unix, summary
+             FROM correlated_threat
+             ORDER BY last_seen_unix DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![i64::from(limit.min(200))], |row| {
+            let eng_s: String = row.get(4)?;
+            let engines: Vec<String> = serde_json::from_str(&eng_s).unwrap_or_default();
+            Ok(CorrelatedThreatRecord {
+                id: row.get(0)?,
+                dedup_key: row.get(1)?,
+                subject_path: row.get(2)?,
+                sha256: row.get(3)?,
+                engines,
+                severity: row.get(5)?,
+                hit_count: u32::try_from(row.get::<_, i64>(6)?).unwrap_or(1),
+                first_seen_unix_seconds: u64::try_from(row.get::<_, i64>(7)?).unwrap_or(0),
+                last_seen_unix_seconds: u64::try_from(row.get::<_, i64>(8)?).unwrap_or(0),
+                summary: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
     fn lock_conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>, StorageError> {
         self.connection.lock().map_err(|_| StorageError::Poisoned)
     }
@@ -1840,5 +2142,83 @@ fn behavioral_status_name(status: BehavioralAlertStatus) -> &'static str {
         BehavioralAlertStatus::Dismissed => "dismissed",
         BehavioralAlertStatus::Quarantined => "quarantined",
         BehavioralAlertStatus::Restored => "restored",
+    }
+}
+
+fn sig_status_name(status: SignatureTrustStatus) -> &'static str {
+    match status {
+        SignatureTrustStatus::Verified => "verified",
+        SignatureTrustStatus::Unsigned => "unsigned",
+        SignatureTrustStatus::Untrusted => "untrusted",
+        SignatureTrustStatus::Revoked => "revoked",
+        SignatureTrustStatus::Unknown => "unknown",
+    }
+}
+
+fn parse_sig_status(raw: &str) -> SignatureTrustStatus {
+    match raw {
+        "verified" => SignatureTrustStatus::Verified,
+        "unsigned" => SignatureTrustStatus::Unsigned,
+        "untrusted" => SignatureTrustStatus::Untrusted,
+        "revoked" => SignatureTrustStatus::Revoked,
+        _ => SignatureTrustStatus::Unknown,
+    }
+}
+
+fn baseline_status_name(status: IntegrityBaselineStatus) -> &'static str {
+    match status {
+        IntegrityBaselineStatus::Healthy => "healthy",
+        IntegrityBaselineStatus::ModifiedHash => "modifiedHash",
+        IntegrityBaselineStatus::SignatureChanged => "signatureChanged",
+        IntegrityBaselineStatus::Missing => "missing",
+        IntegrityBaselineStatus::Unknown => "unknown",
+    }
+}
+
+fn parse_baseline_status(raw: &str) -> IntegrityBaselineStatus {
+    match raw {
+        "healthy" => IntegrityBaselineStatus::Healthy,
+        "modifiedHash" => IntegrityBaselineStatus::ModifiedHash,
+        "signatureChanged" => IntegrityBaselineStatus::SignatureChanged,
+        "missing" => IntegrityBaselineStatus::Missing,
+        _ => IntegrityBaselineStatus::Unknown,
+    }
+}
+
+fn canary_status_name(status: CanaryStatus) -> &'static str {
+    match status {
+        CanaryStatus::Inactive => "inactive",
+        CanaryStatus::ArmedAlertOnly => "armedAlertOnly",
+        CanaryStatus::TriggeredAlert => "triggeredAlert",
+        CanaryStatus::BlockedOrMissing => "blockedOrMissing",
+        CanaryStatus::Unknown => "unknown",
+    }
+}
+
+fn parse_canary_status(raw: &str) -> CanaryStatus {
+    match raw {
+        "armedAlertOnly" => CanaryStatus::ArmedAlertOnly,
+        "triggeredAlert" => CanaryStatus::TriggeredAlert,
+        "blockedOrMissing" => CanaryStatus::BlockedOrMissing,
+        "unknown" => CanaryStatus::Unknown,
+        _ => CanaryStatus::Inactive,
+    }
+}
+
+fn severity_rank(sev: &str) -> u8 {
+    match sev {
+        "critical" => 4,
+        "high" => 3,
+        "medium" => 2,
+        "low" => 1,
+        _ => 0,
+    }
+}
+
+fn max_severity<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if severity_rank(b) > severity_rank(a) {
+        b
+    } else {
+        a
     }
 }

@@ -16,6 +16,7 @@ use shieldplus_contracts::{
         RemovableDevice, ScanSchedule, ScheduleCadence, UsbPolicy,
     },
     scan::{ScanEngine, ScanMode, ScanRequest},
+    security_intel::CanaryStatus,
 };
 use shieldplus_windows::fs::{
     FsWatchAction, FsWatchBatch, enumerate_removable_volumes, is_reparse_point,
@@ -144,12 +145,21 @@ fn handle_watch_batch(
     let defs_dir = ctx.config.data_dir.join("definitions");
     let loaded_yara = ctx.load_yara();
     let settings = ctx.storage.get_settings().unwrap_or_default();
+    let mut canary_state = ctx.storage.get_canary_state().ok().filter(|c| c.enabled);
 
     for ev in batch.events {
         if ev.path.starts_with(vault_dir) || ev.path.starts_with(&defs_dir) {
             continue;
         }
         let key = ev.path.to_string_lossy().to_ascii_lowercase();
+        if let Some(ref mut canary) = canary_state
+            && canary
+                .canary_files
+                .iter()
+                .any(|f| f.eq_ignore_ascii_case(&key))
+        {
+            record_canary_trigger(ctx, canary, &ev.path, ev.action, now);
+        }
         if let Some(prev) = debounce.get(&key)
             && now_instant.duration_since(*prev) < DEBOUNCE_WINDOW
         {
@@ -265,6 +275,41 @@ fn inspect_watched_file(
             "/protection",
         );
     }
+    let _ = ctx.storage.record_correlated_finding(
+        &path_str,
+        None,
+        "yaraX",
+        &sig,
+        "high",
+        now_unix_seconds(),
+    );
+}
+
+fn record_canary_trigger(
+    ctx: &Arc<ServiceContext>,
+    canary: &mut shieldplus_contracts::security_intel::CanaryState,
+    path: &Path,
+    action: FsWatchAction,
+    now: u64,
+) {
+    let detail = format!(
+        "Synthetic canary decoy touched ({action:?}): {}",
+        path.display()
+    );
+    canary.status = CanaryStatus::TriggeredAlert;
+    canary.last_event_unix_seconds = Some(now);
+    canary.last_event_detail = Some(detail.clone());
+    let _ = ctx.storage.save_canary_state(canary);
+    let _ = ctx.storage.record_correlated_finding(
+        &path.to_string_lossy(),
+        None,
+        "canaryDecoy",
+        "CanaryTrapTouched",
+        "high",
+        now,
+    );
+    ctx.push_notification("high", "Canary decoy modified", &detail, "/protection");
+    ctx.log_event("canary", "high", "Synthetic canary alert", &detail);
 }
 
 fn record_ransomware_burst_alert(ctx: &Arc<ServiceContext>, last_path: &Path) {

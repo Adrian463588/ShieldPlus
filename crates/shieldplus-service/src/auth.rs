@@ -62,6 +62,9 @@ pub fn authorize_operation(
         }
         | ServiceOperation::ExecuteShred {
             confirmed: false, ..
+        }
+        | ServiceOperation::EmptyRecycleBin {
+            confirmed: false, ..
         } => Err(ApiError {
             code: ApiErrorCode::InvalidInput,
             message: "Explicit user confirmation is required for permanent deletion.".to_owned(),
