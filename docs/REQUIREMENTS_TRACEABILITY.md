@@ -5,6 +5,8 @@ Revision 09 adds bounded persisted Quick Scan history listing and lookup under E
 Revision 10 verifies one isolated native Windows Quick Scan with ClamAV and persisted job metadata. This is partial test evidence only; E01-F01, E01-F05, E01-F06, and the Sprint 1/2 acceptance gates remain `NOT RUN` or `BLOCKED` until their full criteria are met. See [Revision 10 test evidence](../revisions/Revision_10/evidence/test-results/E01-F01_TC-E01-F01_2026-12-01T005819Z.md).
 
 The [Sprint 0–2 review](../revisions/Revision_11/ACCEPTANCE.md) maps each foundation and product requirement to current evidence. [Revision 11 tests](../revisions/Revision_11/TEST_RESULTS.md) cover the development installer build and ClamAV diagnostics, limits, missing targets and cancellation. Product gates for Sprint 1 and 2 remain blocked.
+
+[Revision 12](../revisions/Revision_12/ACCEPTANCE.md) tracks the SCM lifecycle and desktop process-status work for E00-F03 and documents the remaining dependencies of E04-F01–E04-F04.
 | Feature ID | Epic | Sprint | Priority | Feature | Legacy mapping (epic-level) | Acceptance | Evidence | Status |
 |---|---|---|---|---|---|---|---|---|
 | E00-F01 | E00 | S1 | P0 | Install & onboarding | OPS-01 REL-01 | Fresh VM install; unavailable engine shown degraded; cancel setup safely | Pending | NOT RUN |

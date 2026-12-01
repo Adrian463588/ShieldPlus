@@ -1,10 +1,11 @@
 # Tasks
 
-All tasks are unchecked. Sprint 1 gate is blocking; no Sprint 2 task is accepted until its dependencies pass.
+The Sprint 1 gate remains blocking. [Revision 12](../../../revisions/Revision_12/OVERVIEW.md) adds the SCM host and process status slice. Consult its acceptance record for verification and open criteria.
 
 ## Sprint 1 prerequisite gate
 
-- [ ] Recover the service host and authenticated IPC; test service lifecycle and authorization in a disposable VM.
+- [x] Implement the service host with SCM start, stop and shutdown controls and read-only status in the desktop.
+- [ ] Establish authenticated application IPC and test service lifecycle, authorization and lifecycle recovery in a Windows 11 lab.
 - [ ] Add service-owned SQLite migrations and crash/restart persistence.
 - [ ] Wire production YARA-X rules with provenance; implement verified FreshClam and rule activation/rollback.
 - [ ] Complete Quick/Full/Custom Scan acceptance and safe traversal/cancellation.
