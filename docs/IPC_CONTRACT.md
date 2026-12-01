@@ -10,8 +10,11 @@ Read access scoped by caller identity; admin authorization for global policy, re
 The desktop shell currently exposes typed in-process Tauri commands; this is not the authenticated Windows named-pipe contract above.
 
 - `get_last_scan() -> ScanReport | null` reads the newest persisted terminal Quick Scan report from the local SQLite store.
+- `get_scan_history(page: u32) -> ScanHistoryPage` reads 25 metadata-only entries ordered newest-first; page indexes above 10,000 are rejected. Entries include stored mode, terminal status, timestamp, and actual counters. A zero detection count is not a Clean verdict.
+- `get_scan_report(job_id: String) -> ScanReport | null` reads the bounded persisted report by ID using a parameterized SQLite query; the ID length is capped at 64 bytes.
 - `start_quick_scan(onProgress) -> ScanReport` returns success only after its terminal report and findings are committed. A failed persistence operation returns `Internal`; progress events report measured scanner counters.
 - `ScanFinding.engine` is `clamAv` or `yaraX`. Severity/confidence remain absent unless a scanner supplies verified values.
+- These remain in-process desktop Tauri commands. The fixed history page size and typed entry/page structs do not add frontend database access or broaden Tauri capabilities.
 - The app-data database is currently written by the unprivileged desktop process. Service ownership, pipe authentication, authorization, and reconnection remain required and block Sprint 1–3 acceptance.
 
 ## Revision 02 alignment

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { cancelScan, getLastScan, getRuntimeStatus, startQuickScan } from './api';
+import { cancelScan, getLastScan, getRuntimeStatus, getScanHistory, getScanReport, startQuickScan } from './api';
 
 const invokeMock = vi.mocked(invoke);
 
@@ -47,5 +47,17 @@ describe('typed desktop API', () => {
     await cancelScan('quick-7');
 
     expect(invokeMock).toHaveBeenCalledWith('cancel_scan', { jobId: 'quick-7' });
+  });
+
+  it('requests a bounded persisted history page and a report by saved job ID', async () => {
+    const history = { entries: [], page: 2, hasMore: false };
+    const report = { jobId: 'quick-7', verdict: 'unknown' };
+    invokeMock.mockResolvedValueOnce(history as never).mockResolvedValueOnce(report as never);
+
+    await getScanHistory(2);
+    await getScanReport('quick-7');
+
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'get_scan_history', { page: 2 });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'get_scan_report', { jobId: 'quick-7' });
   });
 });

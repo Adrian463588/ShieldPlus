@@ -22,3 +22,7 @@ No service privilege, arbitrary shell, engine update, quarantine, restore, delet
 ## Revision 04 implementation status
 
 The contract, ClamAV adapter, test-only YARA-X module, in-process Tauri commands/channel, Quick Scan UI flow, and native benign run are implemented. Revision 08 adds a versioned SQLite store for terminal Quick Scan reports, findings, and issues; `get_last_scan` now survives reopening the desktop database. This remains an interim unprivileged desktop writer and does not satisfy the intended service-only writer. The Tauri commands do not implement the Windows Security Service named pipe or service authentication. Release builds currently have no packaged ClamAV configuration. YARA-X is not wired into runtime scans because there is no reviewed active production rule generation. These gaps keep the change open and the Sprint 1 acceptance gate blocked.
+
+## Revision 09 history-list delta
+
+The Activity History screen now consumes `get_scan_history(page)` and `get_scan_report(job_id)` over in-process Tauri IPC. Pages are metadata-only, fixed at 25 entries, bounded to page index 10,000, and ordered by `ended_at DESC, rowid DESC`. Full report JSON is loaded only when the user opens a saved entry. Runtime health and latest-history hydration are independent; storage failure does not impersonate a bridge disconnect. This is still Quick Scan-only history in the unprivileged desktop database; generic activity events, export/redaction, service ownership, and authenticated service IPC remain open.

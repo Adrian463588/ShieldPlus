@@ -7,7 +7,10 @@ use std::{
 };
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use shieldplus_contracts::scan::{ScanEngine, ScanJobStatus, ScanReport, ScanVerdict};
+use shieldplus_contracts::scan::{
+    SCAN_HISTORY_MAX_PAGE, SCAN_HISTORY_PAGE_SIZE, ScanEngine, ScanHistoryEntry, ScanHistoryPage,
+    ScanJobStatus, ScanReport, ScanVerdict,
+};
 
 const SCHEMA_VERSION: i64 = 1;
 const REPORT_FORMAT_VERSION: i64 = 1;
@@ -28,6 +31,10 @@ pub enum ScanHistoryError {
     Poisoned,
     Clock,
     IntegerRange,
+    PageOutOfRange,
+    ReportIdTooLong,
+    InvalidStatus(String),
+    InvalidStoredInteger,
 }
 
 impl fmt::Display for ScanHistoryError {
@@ -54,6 +61,14 @@ impl fmt::Display for ScanHistoryError {
             Self::Clock => formatter.write_str("The system clock is unavailable."),
             Self::IntegerRange => {
                 formatter.write_str("A scan value exceeds SQLite's integer range.")
+            }
+            Self::PageOutOfRange => formatter.write_str("The scan history page is out of range."),
+            Self::ReportIdTooLong => formatter.write_str("The scan report ID is too long."),
+            Self::InvalidStatus(status) => {
+                write!(formatter, "Unknown stored scan status: {status}")
+            }
+            Self::InvalidStoredInteger => {
+                formatter.write_str("A stored scan value is negative or invalid.")
             }
         }
     }
@@ -264,11 +279,72 @@ impl ScanHistoryStore {
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
             )
             .optional()?;
-        match row {
-            Some((_, length)) if length >= report_length => Err(ScanHistoryError::ReportTooLarge),
-            Some((json, _)) => serde_json::from_str(&json).map(Some).map_err(Into::into),
-            None => Ok(None),
+        decode_report(row, report_length)
+    }
+
+    /// Loads one bounded page of saved scan metadata, newest first.
+    pub fn list_page(&self, page: u32) -> Result<ScanHistoryPage, ScanHistoryError> {
+        if page > SCAN_HISTORY_MAX_PAGE {
+            return Err(ScanHistoryError::PageOutOfRange);
         }
+        let offset = i64::from(page)
+            .checked_mul(i64::from(SCAN_HISTORY_PAGE_SIZE))
+            .ok_or(ScanHistoryError::IntegerRange)?;
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| ScanHistoryError::Poisoned)?;
+        let mut statement = connection.prepare_cached(
+            "SELECT id, mode, status, ended_at, scanned, skipped, detected, errors
+             FROM scan_job ORDER BY ended_at DESC, rowid DESC LIMIT ?1 OFFSET ?2",
+        )?;
+        let mut rows = statement.query(params![i64::from(SCAN_HISTORY_PAGE_SIZE + 1), offset])?;
+        let mut entries = Vec::with_capacity(SCAN_HISTORY_PAGE_SIZE as usize);
+        let mut has_more = false;
+        while let Some(row) = rows.next()? {
+            if entries.len() == SCAN_HISTORY_PAGE_SIZE as usize {
+                has_more = true;
+                break;
+            }
+            let status = row.get::<_, String>(2)?;
+            entries.push(ScanHistoryEntry {
+                job_id: row.get(0)?,
+                mode: row.get(1)?,
+                status: parse_status(&status)?,
+                ended_at_unix_seconds: unsigned_sqlite_integer(row.get(3)?)?,
+                scanned_files: unsigned_sqlite_integer(row.get(4)?)?,
+                skipped_files: unsigned_sqlite_integer(row.get(5)?)?,
+                detected_files: unsigned_sqlite_integer(row.get(6)?)?,
+                error_files: unsigned_sqlite_integer(row.get(7)?)?,
+            });
+        }
+        Ok(ScanHistoryPage {
+            entries,
+            page,
+            has_more,
+        })
+    }
+
+    /// Loads the full persisted report for an ID returned by `list_page`.
+    pub fn by_id(&self, job_id: &str) -> Result<Option<ScanReport>, ScanHistoryError> {
+        if job_id.len() > 64 {
+            return Err(ScanHistoryError::ReportIdTooLong);
+        }
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| ScanHistoryError::Poisoned)?;
+        let report_length =
+            i64::try_from(MAX_REPORT_BYTES + 1).map_err(|_| ScanHistoryError::IntegerRange)?;
+        let row = connection
+            .query_row(
+                "SELECT substr(report_json, 1, ?2), length(report_json)
+                 FROM scan_job WHERE id = ?1",
+                params![job_id, report_length],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        decode_report(row, report_length)
     }
 
     #[cfg(test)]
@@ -287,6 +363,28 @@ impl ScanHistoryStore {
     }
 }
 
+fn decode_report(
+    row: Option<(String, i64)>,
+    max_length: i64,
+) -> Result<Option<ScanReport>, ScanHistoryError> {
+    match row {
+        Some((_, length)) if length >= max_length => Err(ScanHistoryError::ReportTooLarge),
+        Some((json, _)) => serde_json::from_str(&json).map(Some).map_err(Into::into),
+        None => Ok(None),
+    }
+}
+
+fn parse_status(status: &str) -> Result<ScanJobStatus, ScanHistoryError> {
+    match status {
+        "running" => Ok(ScanJobStatus::Running),
+        "completed" => Ok(ScanJobStatus::Completed),
+        "partial" => Ok(ScanJobStatus::Partial),
+        "cancelled" => Ok(ScanJobStatus::Cancelled),
+        "failed" => Ok(ScanJobStatus::Failed),
+        _ => Err(ScanHistoryError::InvalidStatus(status.to_owned())),
+    }
+}
+
 fn now_unix_seconds() -> Result<u64, ScanHistoryError> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -296,6 +394,10 @@ fn now_unix_seconds() -> Result<u64, ScanHistoryError> {
 
 fn sqlite_integer(value: u64) -> Result<i64, ScanHistoryError> {
     i64::try_from(value).map_err(|_| ScanHistoryError::IntegerRange)
+}
+
+fn unsigned_sqlite_integer(value: i64) -> Result<u64, ScanHistoryError> {
+    u64::try_from(value).map_err(|_| ScanHistoryError::InvalidStoredInteger)
 }
 
 fn status_name(status: ScanJobStatus) -> &'static str {
@@ -385,6 +487,53 @@ mod tests {
             Some(latest)
         );
         assert_eq!(reopened.table_count("scan_job").unwrap(), 2);
+    }
+
+    #[test]
+    fn history_pages_are_bounded_and_newest_first() {
+        let store = ScanHistoryStore::open_in_memory().expect("store should initialize");
+        for index in 0..27 {
+            store
+                .save(&sample_report(&format!("quick-{index:02}")), 1_764_000_000)
+                .expect("report should be stored");
+        }
+
+        let first = store.list_page(0).expect("first history page should load");
+        assert_eq!(first.entries.len(), 25);
+        assert_eq!(first.entries[0].job_id, "quick-26");
+        assert_eq!(first.entries[24].job_id, "quick-02");
+        assert!(first.has_more);
+
+        let second = store.list_page(1).expect("second history page should load");
+        assert_eq!(second.entries.len(), 2);
+        assert_eq!(second.entries[0].job_id, "quick-01");
+        assert_eq!(second.entries[1].job_id, "quick-00");
+        assert!(!second.has_more);
+    }
+
+    #[test]
+    fn history_page_index_is_bounded() {
+        let store = ScanHistoryStore::open_in_memory().expect("store should initialize");
+        assert!(matches!(
+            store.list_page(10_001),
+            Err(ScanHistoryError::PageOutOfRange)
+        ));
+    }
+
+    #[test]
+    fn persisted_report_can_be_loaded_by_id() {
+        let store = ScanHistoryStore::open_in_memory().expect("store should initialize");
+        let report = sample_report("quick-by-id");
+        store
+            .save(&report, 1_764_000_000)
+            .expect("report should be stored");
+
+        assert_eq!(store.by_id("quick-by-id").unwrap(), Some(report));
+        assert_eq!(store.by_id("missing-id").unwrap(), None);
+        assert!(matches!(
+            store.by_id(&"x".repeat(65)),
+            Err(ScanHistoryError::ReportIdTooLong)
+        ));
     }
 
     #[test]

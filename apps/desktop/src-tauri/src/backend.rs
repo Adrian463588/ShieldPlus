@@ -14,15 +14,15 @@ use shieldplus_contracts::{
     CapabilityState, CapabilityStatus,
     scan::{
         ApiError, ApiErrorCode, EngineOutcome, EngineStatus, EngineStatusState, RuntimeStatus,
-        ScanEngine, ScanFinding, ScanIssue, ScanIssueKind, ScanJobStatus, ScanProgress, ScanReport,
-        ScanVerdict, aggregate_verdict,
+        ScanEngine, ScanFinding, ScanHistoryPage, ScanIssue, ScanIssueKind, ScanJobStatus,
+        ScanProgress, ScanReport, ScanVerdict, aggregate_verdict,
     },
 };
 use shieldplus_scanner::clamav::{ClamAvScanSummary, ClamAvScanner, ScanTermination};
 use tauri::{State, ipc::Channel};
 use uuid::Uuid;
 
-use crate::scan_history::ScanHistoryStore;
+use crate::scan_history::{ScanHistoryError, ScanHistoryStore};
 
 pub struct AppState {
     scanner: Option<ClamAvScanner>,
@@ -97,6 +97,44 @@ pub async fn get_last_scan(state: State<'_, AppState>) -> Result<Option<ScanRepo
         Ok(Err(_)) | Err(_) => Err(api_error(
             ApiErrorCode::Internal,
             "Saved scan history could not be read.",
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn get_scan_history(
+    page: u32,
+    state: State<'_, AppState>,
+) -> Result<ScanHistoryPage, ApiError> {
+    let history = state.history()?;
+    match tauri::async_runtime::spawn_blocking(move || history.list_page(page)).await {
+        Ok(Ok(history_page)) => Ok(history_page),
+        Ok(Err(ScanHistoryError::PageOutOfRange)) => Err(api_error(
+            ApiErrorCode::InvalidState,
+            "The requested scan history page is out of range.",
+        )),
+        Ok(Err(_)) | Err(_) => Err(api_error(
+            ApiErrorCode::Internal,
+            "Local scan history could not be read.",
+        )),
+    }
+}
+
+#[tauri::command(rename_all = "camelCase")]
+pub async fn get_scan_report(
+    job_id: String,
+    state: State<'_, AppState>,
+) -> Result<Option<ScanReport>, ApiError> {
+    let history = state.history()?;
+    match tauri::async_runtime::spawn_blocking(move || history.by_id(&job_id)).await {
+        Ok(Ok(report)) => Ok(report),
+        Ok(Err(ScanHistoryError::ReportIdTooLong)) => Err(api_error(
+            ApiErrorCode::InvalidState,
+            "The requested scan report ID is invalid.",
+        )),
+        Ok(Err(_)) | Err(_) => Err(api_error(
+            ApiErrorCode::Internal,
+            "The saved scan report could not be read.",
         )),
     }
 }

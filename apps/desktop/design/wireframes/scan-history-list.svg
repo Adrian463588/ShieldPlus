@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" role="img" aria-labelledby="title description">
+  <title id="title">ShieldPlus saved scan history — design preview</title>
+  <desc id="description">Editable low-fidelity Activity History wireframe. All rows are sample data and do not represent actual scan results.</desc>
+  <rect width="1280" height="800" fill="#F7F5EF"/>
+  <rect width="232" height="800" fill="#FFFFFF" stroke="#D9DDE1"/>
+  <path d="M24 24h28v34L38 66 24 58z" fill="none" stroke="#2359B0" stroke-width="3"/>
+  <text x="64" y="43" fill="#202B35" font-family="Segoe UI, sans-serif" font-size="19" font-weight="650">ShieldPlus</text>
+  <text x="24" y="84" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="11" letter-spacing=".5">LOCAL-FIRST · WINDOWS</text>
+  <g fill="#52606C" font-family="Segoe UI, sans-serif" font-size="14">
+    <text x="24" y="128">Overview</text><text x="24" y="160">Protection</text><text x="24" y="192">Scanning</text>
+    <text x="24" y="224">Network</text><text x="24" y="256">Privacy</text><text x="24" y="288">Maintenance</text>
+  </g>
+  <rect x="12" y="300" width="208" height="38" rx="8" fill="#EAF0FB"/>
+  <text x="24" y="324" fill="#2359B0" font-family="Segoe UI, sans-serif" font-size="14" font-weight="650">Activity history</text>
+  <text x="24" y="378" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="13">Settings</text>
+  <circle cx="31" cy="766" r="4" fill="#52606C"/>
+  <text x="44" y="770" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="11">Local scan foundation</text>
+
+  <rect x="232" width="1048" height="64" fill="#F7F5EF" stroke="#D9DDE1"/>
+  <text x="272" y="38" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="13">ShieldPlus</text>
+  <text x="338" y="38" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="13">/</text>
+  <text x="352" y="38" fill="#202B35" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Activity history</text>
+  <rect x="1083" y="16" width="165" height="32" rx="16" fill="#FFFFFF" stroke="#D9DDE1"/>
+  <text x="1097" y="36" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="11">Native desktop data</text>
+
+  <text x="272" y="110" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="12" font-weight="650" letter-spacing=".4">ACTIVITY</text>
+  <text x="272" y="148" fill="#202B35" font-family="Segoe UI, sans-serif" font-size="32" font-weight="650">Activity history</text>
+  <text x="272" y="178" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="15">Saved Quick Scan reports from this device. A report with zero detections does not prove every file is safe.</text>
+
+  <rect x="272" y="204" width="960" height="492" rx="14" fill="#FFFFFF" stroke="#D9DDE1"/>
+  <text x="296" y="242" fill="#202B35" font-family="Segoe UI, sans-serif" font-size="19" font-weight="650">Saved scan reports</text>
+  <text x="296" y="267" fill="#87530C" font-family="Segoe UI, sans-serif" font-size="11" font-weight="650" letter-spacing=".4">DESIGN PREVIEW · SAMPLE ROWS</text>
+  <text x="296" y="300" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="12" font-weight="650">SCAN AND TIME</text>
+  <text x="572" y="300" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="12" font-weight="650">RESULT STATUS</text>
+  <text x="804" y="300" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="12" font-weight="650">REPORTED COUNTS</text>
+  <line x1="296" y1="314" x2="1208" y2="314" stroke="#D9DDE1"/>
+
+  <g font-family="Segoe UI, sans-serif">
+    <text x="296" y="348" fill="#202B35" font-size="14" font-weight="600">Quick Scan</text>
+    <text x="296" y="370" fill="#52606C" font-size="12">Sample time · local</text>
+    <text x="572" y="348" fill="#87530C" font-size="13" font-weight="600">Partial coverage</text>
+    <text x="572" y="370" fill="#52606C" font-size="12">Review skipped items</text>
+    <text x="804" y="348" fill="#202B35" font-size="13">64 scanned · 3 skipped · 0 detections</text>
+    <rect x="1081" y="331" width="104" height="40" rx="8" fill="#FFFFFF" stroke="#2359B0"/>
+    <text x="1101" y="356" fill="#2359B0" font-size="13" font-weight="600">Open report</text>
+    <line x1="296" y1="391" x2="1208" y2="391" stroke="#D9DDE1"/>
+
+    <text x="296" y="426" fill="#202B35" font-size="14" font-weight="600">Quick Scan</text>
+    <text x="296" y="448" fill="#52606C" font-size="12">Sample time · local</text>
+    <text x="572" y="426" fill="#52606C" font-size="13" font-weight="600">Unknown result</text>
+    <text x="572" y="448" fill="#52606C" font-size="12">Engine coverage incomplete</text>
+    <text x="804" y="426" fill="#202B35" font-size="13">18 scanned · 1 error · 0 detections</text>
+    <rect x="1081" y="409" width="104" height="40" rx="8" fill="#FFFFFF" stroke="#2359B0"/>
+    <text x="1101" y="434" fill="#2359B0" font-size="13" font-weight="600">Open report</text>
+    <line x1="296" y1="469" x2="1208" y2="469" stroke="#D9DDE1"/>
+
+    <text x="296" y="504" fill="#202B35" font-size="14" font-weight="600">Quick Scan</text>
+    <text x="296" y="526" fill="#52606C" font-size="12">Sample time · local</text>
+    <text x="572" y="504" fill="#A62632" font-size="13" font-weight="600">Detection reported</text>
+    <text x="572" y="526" fill="#52606C" font-size="12">Open report for evidence</text>
+    <text x="804" y="504" fill="#202B35" font-size="13">9 scanned · 1 detection</text>
+    <rect x="1081" y="487" width="104" height="40" rx="8" fill="#FFFFFF" stroke="#2359B0"/>
+    <text x="1101" y="512" fill="#2359B0" font-size="13" font-weight="600">Open report</text>
+  </g>
+
+  <line x1="296" y1="548" x2="1208" y2="548" stroke="#D9DDE1"/>
+  <text x="296" y="580" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="12">Showing a bounded page of locally stored Quick Scan reports</text>
+  <rect x="1053" y="563" width="78" height="40" rx="8" fill="#FFFFFF" stroke="#D9DDE1"/>
+  <text x="1070" y="588" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="13">Previous</text>
+  <rect x="1140" y="563" width="68" height="40" rx="8" fill="#FFFFFF" stroke="#2359B0"/>
+  <text x="1160" y="588" fill="#2359B0" font-family="Segoe UI, sans-serif" font-size="13" font-weight="600">Next</text>
+  <text x="296" y="655" fill="#52606C" font-family="Segoe UI, sans-serif" font-size="12">No service-owned background activity, export, or non-scan events are represented in this slice.</text>
+</svg>

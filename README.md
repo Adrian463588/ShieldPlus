@@ -14,13 +14,13 @@ ShieldPlus is an experimental, local-first Windows endpoint-security project bui
 
 The current codebase is a development foundation, not a finished security product. Sprint 1 and Sprint 2 acceptance have **not** passed; Sprint 3–7 remain proposed and gated on prior sprint acceptance.
 
-The repository contains a Tauri desktop shell, Rust contracts and a scanner library. A development-only Quick Scan path can call a locally configured ClamAV executable. The current tests include a deterministic YARA-X rule test, but YARA-X is not connected to the production scan pipeline. Runtime detection with a current, verified signature database has not been accepted.
+The repository contains a Tauri desktop shell, Rust contracts and a scanner library. A development-only Quick Scan path can call a locally configured ClamAV executable. The current tests include a deterministic YARA-X rule test, but YARA-X is not connected to the production scan pipeline. A partial, desktop-owned Quick Scan history list is present; native UI verification covers its empty state only. Runtime detection with a current, verified signature database has not been accepted.
 
-These capabilities are **not implemented or not accepted**: Windows Security Service, continuous filesystem monitoring, USB auto-scan, scheduled scans, complete service-owned SQLite scan history (the current desktop slice persists terminal Quick Scan reports in an unprivileged desktop-owned store, while the UI exposes only the latest), FreshClam updates, quarantine and restore, exclusions, Full Scan, Custom Scan, and background protection. Do not rely on ShieldPlus to protect a device or treat an unscanned file as safe.
+These capabilities are **not implemented or not accepted**: Windows Security Service, continuous filesystem monitoring, USB auto-scan, scheduled scans, service-owned SQLite scan history, FreshClam updates, quarantine and restore, exclusions, Full Scan, Custom Scan, and background protection. Do not rely on ShieldPlus to protect a device or treat an unscanned file as safe.
 
 ## Download
 
-The alpha release links to GitHub's source archive for tag `v0.1.0-alpha.1`. It contains source code only. There is no signed installer, executable download, bundled ClamAV engine, or verified updater. Review the [release notes](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.1) and [current acceptance status](revisions/Revision_08/ACCEPTANCE.md) before building.
+The alpha release links to GitHub's source archive for tag `v0.1.0-alpha.1`. It contains source code only. There is no signed installer, executable download, bundled ClamAV engine, or verified updater. Review the [release notes](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.1) and [current acceptance status](revisions/Revision_09/ACCEPTANCE.md) before building.
 
 ## Build from source
 
@@ -71,6 +71,7 @@ See [Security policy](SECURITY.md), [threat model](docs/THREAT_MODEL.md), [archi
 - [Test plan](docs/TEST_PLAN.md), [acceptance matrix](docs/ACCEPTANCE_MATRIX.md), and [requirements traceability](docs/REQUIREMENTS_TRACEABILITY.md)
 - [Roadmap](docs/ROADMAP.md) and [agent instructions](AGENTS.md)
 - [Sprint 3–7 planning pack](docs/sprints/README.md) and [cross-sprint traceability](docs/sprints/TRACEABILITY.md)
+- [Latest implementation slice](revisions/Revision_09/OVERVIEW.md) and [acceptance evidence](revisions/Revision_09/ACCEPTANCE.md)
 - [Latest Sprint 3 entry gate review](revisions/Revision_07/OVERVIEW.md)
 
 ## Contributing
