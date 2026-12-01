@@ -36,6 +36,19 @@ Quick Scan must inspect the defined risk locations using the installed engine, p
 - Then the item is counted as skipped/error
 - And the overall verdict is not `Clean`.
 
+#### Scenario: ClamAV returns a limit alert
+
+- Given ClamAV emits a `Heuristics.Limits.Exceeded` alert with a limit-specific suffix
+- When the adapter processes the scan output
+- Then the file contributes to skipped coverage without creating a malware finding.
+
+#### Scenario: The diagnostic stream reports an error or warning
+
+- Given the ClamAV scan stream contains a global error or warning
+- When the adapter calculates coverage
+- Then it retains the diagnostic as an error or skip without a file path
+- And a detection exit with no recognized detection or skip cannot produce a clean report.
+
 ### Requirement: Persisted Quick Scan history is browsable
 
 The desktop must expose a bounded, newest-first page of terminal Quick Scan metadata from the local SQLite store and retrieve a selected report by its saved job ID. History metadata must include stored status and actual counters. A detection count of zero must not be presented as a clean verdict. An unavailable history store must remain distinct from a failed runtime-health request.

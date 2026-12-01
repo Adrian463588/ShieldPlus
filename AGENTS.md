@@ -23,7 +23,7 @@ Inspect repository state, manifests, lockfiles and installed tools before use. T
  rtk npm --prefix apps/desktop run build
  rtk npm --prefix apps/desktop run tauri:build
 ```
-The package manager is npm. Actual desktop scripts are `dev`, `typecheck`, `lint`, `test`, `build`, `tauri:dev`, and `tauri:build`. A Revision 07 recheck found `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `tauri-driver`, and Edge WebDriver unavailable; the Playwright CLI is present. Rust/Windows runtime acceptance must run on Windows VM/host with authorized fixtures. Browser UI tests do not prove native service/driver operation.
+The package manager is npm. Desktop scripts are `dev`, `typecheck`, `lint`, `test`, `build`, `tauri:dev`, `tauri:build` and `tauri:foundation` for the development installer in [RELEASE](docs/RELEASE.md). A Revision 07 recheck found `cargo-audit`, `cargo-deny`, `cargo-nextest`, `cargo-llvm-cov`, `tauri-driver`, and Edge WebDriver unavailable; the Playwright CLI is present. Rust/Windows runtime acceptance must run on Windows VM/host with authorized fixtures. Browser UI tests do not prove native service/driver operation.
 
 ## 3. Project constraints and boundaries
 - Rust core, unprivileged Tauri UI (React/TS/Vite), restricted Windows Service, isolated scan worker, SQLite sole writer, ClamAV/FreshClam and YARA-X. Libraries/tools and versions governed by [registry](docs/AGENT_TOOLCHAIN.md).

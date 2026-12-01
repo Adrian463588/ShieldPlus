@@ -10,6 +10,7 @@
 - [x] Connect Activity History to actual local scan records with loading, empty, error, detail, and browser-preview states; keep runtime health independent from history read failures.
 - [x] Run Windows ClamAV benign fixture and native Tauri Quick Scan; do not use EICAR on the development host.
 - [x] Review scanner changes independently and correct reported stderr, empty-target, environment-root, and probe-timeout issues.
-- [ ] Re-run current-code native cancellation and failure-path scenarios.
+- [x] Re-run live ClamAV adapter cancellation, missing-target and file-size-limit checks on Windows ([Revision 11](../../../revisions/Revision_11/TEST_RESULTS.md)).
+- [ ] Re-run cancellation and failure paths through the native desktop and verify service recovery once implemented.
 - [ ] Add authenticated Windows Service IPC, service-owned durable SQLite persistence, production rule generation, and verified update activation.
 - [ ] Review complete threat model, dependency/license output, process resource use, installer/service operation, and acceptance evidence.

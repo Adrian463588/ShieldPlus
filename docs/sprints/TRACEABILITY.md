@@ -1,6 +1,16 @@
 # Cross-sprint requirement traceability
 
-All entries NOT RUN. Feature IDs retained verbatim from Revision 02.
+This is a planning index. Current evidence and acceptance status live in the [canonical traceability matrix](../REQUIREMENTS_TRACEABILITY.md).
+
+| Sprint | IDs | Plan and evidence |
+|---|---|---|
+| 0 | FND-01–FND-07, foundation portions of E00-F01–E00-F03 | [Sprint 0](Sprint_00/PRD_SPRINT_00.md) · [FND acceptance](../ACCEPTANCE_MATRIX.md#sprint-0-foundation-acceptance) |
+| 1 | E01-F01–E01-F06, E02-F01–E02-F03, E03-F01–E03-F04 | [Sprint 1](Sprint_01/PRD_SPRINT_01.md) · [current feature status](../REQUIREMENTS_TRACEABILITY.md) |
+| 2 | E04-F01–E04-F04 | [Sprint 2](Sprint_02/PRD_SPRINT_02.md) · [current feature status](../REQUIREMENTS_TRACEABILITY.md) |
+
+E00-F01–E00-F03 retain their canonical runtime gates. The early sprint pack also uses those IDs for design and scaffold work in Sprint 0.
+
+## Planned Sprint 3–7 requirements
 
 | Sprint | ID | Feature | Priority | Baseline acceptance | Status | Evidence |
 |---|---|---|---|---|---|---|

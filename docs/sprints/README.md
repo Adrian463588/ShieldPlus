@@ -1,11 +1,15 @@
-# ShieldPlus — Sprint 03–07 execution pack
-Status: Proposed; no implementation, test, certification or release performed. Baseline: ShieldPlus Revision 02 PRD and RTM (existing 42 feature IDs), with Sprint 0–2 conversation scope preserved. This pack covers all 22 feature IDs E05–E09, not a replacement for AGENTS.md or canonical PRD.
+# ShieldPlus sprint execution plans
+
+These plans are based on the Revision 02 PRD and requirement IDs. Use the [canonical requirements traceability matrix](../REQUIREMENTS_TRACEABILITY.md) and revision reports for current status.
 
 ## Usage
-Copy Sprint_03 through Sprint_07 into the repository's planning folder (e.g. docs/sprints/). Start from the corresponding PROMPT file; its sibling PRD is the sprint contract. The coding agent reads root AGENTS.md, canonical docs and prior evidence, then allocates next revisions/Revision_NN. Do not automatically mark previous sprints complete or execute all sprints at once.
+Start with the corresponding execution prompt and PRD. Read root AGENTS.md, the canonical docs and prior evidence. Check the current sprint's entry criteria before starting dependent work. Record new evidence in the next numbered revision.
 
 | Sprint | Epic | Entry | Exit |
 |---|---|---|---|
+| [0](Sprint_00/PRD_SPRINT_00.md) | E00 and FND: foundation and design | Audit repository and baseline. | Verify the scaffold and design. Track production install and service lifecycle separately. |
+| [1](Sprint_01/PRD_SPRINT_01.md) | E01–E03: local antivirus | Sprint 0 foundation accepted. | Verify real scan modes, multi-engine results, service IPC, quarantine and trusted updates on Windows. |
+| [2](Sprint_02/PRD_SPRINT_02.md) | E04: background protection | Sprint 1 P0 criteria pass. | Verify service recovery, monitoring, physical USB, scheduling and resource limits on Windows. |
 | 3 | E05 Firewall, Network Monitoring & Web Protection | Windows Firewall tetap aktif; policy Sprint 2, IPC dan scanner stabil. | Firewall enforcement terbukti pada endpoint nyata, DNS dan extension hanya diklaim sesuai cakupan; tidak ada rule asing yang berubah. |
 | 4 | E06 Ransomware, Behavioral Detection & Advanced RTP | E01–E05 lolos regression; file identity, quarantine journal, bounded queues dan service recovery sudah berfungsi. | Behavioral detection terbukti dengan benign fixture; native RTP hanya VERIFIED jika semua gate driver lulus, jika tidak dipisahkan sebagai BLOCKED. |
 | 5 | E07 Privacy, Vulnerability & Advanced Security | E05 DNS/browser dan E06 telemetry memiliki status capability yang jelas; signed feed pipeline tersedia. | Privacy dan vulnerability findings memiliki bukti/coverage; unsupported advanced features tidak aktif dan tidak diklaim. |
