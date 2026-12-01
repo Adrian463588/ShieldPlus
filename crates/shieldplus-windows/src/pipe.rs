@@ -18,8 +18,8 @@ use windows::{
                 SDDL_REVISION_1,
             },
             CreateWellKnownSid, EqualSid, GetTokenInformation, PSECURITY_DESCRIPTOR, PSID,
-            SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER, TokenGroups, TokenUser,
-            WinBuiltinAdministratorsSid,
+            SECURITY_ATTRIBUTES, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER, TokenGroups,
+            TokenRestrictedSids, TokenUser, WinBuiltinAdministratorsSid,
         },
         Storage::FileSystem::{
             CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
@@ -178,14 +178,18 @@ pub fn bind_pipe_instance(
     allow_authenticated_users: bool,
     first_instance: bool,
 ) -> io::Result<PipeStream> {
-    let sddl = if allow_authenticated_users {
+    let mut sddl = if allow_authenticated_users {
         // SYSTEM, Builtin Admins, LocalService: Full Control; Authenticated Users: Read/Write only.
-        "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GRGW;;;AU)"
+        "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GRGW;;;AU)".to_owned()
     } else {
         // Current owner & SYSTEM only (local user session / isolated tests).
-        "D:(A;;GA;;;SY)(A;;GA;;;OW)"
+        "D:(A;;GA;;;SY)(A;;GA;;;OW)".to_owned()
     };
-    let wide_sddl = wide_null(sddl);
+    for sid in current_process_restricted_service_sids() {
+        use std::fmt::Write;
+        let _ = write!(sddl, "(A;;GA;;;{sid})");
+    }
+    let wide_sddl = wide_null(&sddl);
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: `wide_sddl` is NUL-terminated UTF-16; `sd` receives a LocalAlloc descriptor freed below.
     #[allow(unsafe_code)]
@@ -425,8 +429,63 @@ fn query_token_user_sid(token: HANDLE) -> io::Result<String> {
     // SAFETY: `GetTokenInformation(TokenUser)` initializes an aligned `TOKEN_USER` at start of `buffer`.
     #[allow(unsafe_code)]
     let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    sid_ptr_to_string(sid)
+}
+
+fn current_process_restricted_service_sids() -> Vec<String> {
+    let mut token = HANDLE::default();
+    // SAFETY: `GetCurrentProcess()` is a pseudo-handle; `token` is closed by `OwnedWinHandle`.
+    #[allow(unsafe_code)]
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }.is_err() {
+        return Vec::new();
+    }
+    let _guard = OwnedWinHandle(token);
+
+    let mut needed = 0_u32;
+    // SAFETY: First call queries `TOKEN_GROUPS` length for `TokenRestrictedSids`.
+    #[allow(unsafe_code)]
+    let _ = unsafe { GetTokenInformation(token, TokenRestrictedSids, None, 0, &raw mut needed) };
+    if needed == 0 {
+        return Vec::new();
+    }
+    let mut buffer = vec![0_u64; (needed as usize).div_ceil(size_of::<u64>())];
+    // SAFETY: `buffer` is 8-byte aligned and sized at least `needed` bytes for `TOKEN_GROUPS`.
+    #[allow(unsafe_code)]
+    if unsafe {
+        GetTokenInformation(
+            token,
+            TokenRestrictedSids,
+            Some(buffer.as_mut_ptr().cast::<c_void>()),
+            needed,
+            &raw mut needed,
+        )
+    }
+    .is_err()
+    {
+        return Vec::new();
+    }
+    // SAFETY: `buffer` holds an initialized `TOKEN_GROUPS` structure from `TokenRestrictedSids`.
+    #[allow(unsafe_code)]
+    let groups_header = unsafe { &*buffer.as_ptr().cast::<TOKEN_GROUPS>() };
+    let count = groups_header.GroupCount as usize;
+    let first_group_ptr = &raw const groups_header.Groups[0];
+    let mut sids = Vec::new();
+    for idx in 0..count {
+        // SAFETY: `idx < GroupCount` fits within the returned `TOKEN_GROUPS` allocation.
+        #[allow(unsafe_code)]
+        let sid = unsafe { (*first_group_ptr.add(idx)).Sid };
+        if let Ok(text) = sid_ptr_to_string(sid)
+            && text.starts_with("S-1-5-80-")
+        {
+            sids.push(text);
+        }
+    }
+    sids
+}
+
+fn sid_ptr_to_string(sid: PSID) -> io::Result<String> {
     let mut sid_pwstr = PWSTR(null_mut());
-    // SAFETY: `sid` is valid inside `buffer`; `sid_pwstr` is freed via `LocalFree`.
+    // SAFETY: `sid` is a valid initialized Win32 `PSID`; `sid_pwstr` is freed via `LocalFree`.
     #[allow(unsafe_code)]
     unsafe {
         ConvertSidToStringSidW(sid, &raw mut sid_pwstr)

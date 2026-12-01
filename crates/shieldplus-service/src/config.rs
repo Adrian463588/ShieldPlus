@@ -37,6 +37,12 @@ impl ServiceConfig {
     /// or `--pipe-name`/`--data-dir` overrides.
     #[must_use]
     pub fn from_args(args: &[String]) -> Self {
+        Self::from_args_with_state_dir(args, None)
+    }
+
+    /// Builds configuration with an optional SCM-provisioned persistent service directory fallback.
+    #[must_use]
+    pub fn from_args_with_state_dir(args: &[String], scm_state_dir: Option<PathBuf>) -> Self {
         let mut local_session = false;
         let mut custom_pipe: Option<String> = None;
         let mut custom_data_dir: Option<PathBuf> = None;
@@ -76,7 +82,8 @@ impl ServiceConfig {
             }
         });
 
-        let data_dir = custom_data_dir.unwrap_or_else(|| resolve_writable_data_dir(local_session));
+        let data_dir = custom_data_dir
+            .unwrap_or_else(|| resolve_writable_data_dir(local_session, scm_state_dir));
         let resource_dir = discover_resource_dir();
         let extension_dir = discover_extension_dir();
 
@@ -107,7 +114,7 @@ pub fn user_session_pipe_name(sid: &str) -> String {
     format!(r"\\.\pipe\ShieldPlusUser-{sanitized}")
 }
 
-fn resolve_writable_data_dir(local_session: bool) -> PathBuf {
+fn resolve_writable_data_dir(local_session: bool, scm_state_dir: Option<PathBuf>) -> PathBuf {
     if local_session {
         if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
             let candidate = PathBuf::from(local_app_data).join("ShieldPlus");
@@ -121,6 +128,11 @@ fn resolve_writable_data_dir(local_session: bool) -> PathBuf {
     let program_data = PathBuf::from(r"C:\ProgramData\ShieldPlus");
     if ensure_writable_dir(&program_data) {
         return program_data;
+    }
+    if let Some(state_dir) = scm_state_dir
+        && ensure_writable_dir(&state_dir)
+    {
+        return state_dir;
     }
     env::temp_dir().join("ShieldPlusService")
 }

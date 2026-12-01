@@ -19,7 +19,7 @@ Target OS: Windows 11 Pro x64 (Build 26300, non-administrator host session).
 - **Playwright Verification (`apps/desktop/dist`)**: Exit `0` — `PLAYWRIGHT UI VERIFICATION PASSED: 0 errors, 0 overflow, 8/8 screens, Light+Dark, 320/768/1024/1440 OK`. Captured screenshots in [evidence/screenshots/](evidence/screenshots/dashboard-desktop-1440.png).
 
 ## 3. Packaging, Installer & Live Installed Release Smoke
-- **Release Build (`scripts/build-release.ps1`)**: Exit `0` — built `shieldplus-desktop.exe` (`12,239,360` bytes), `shieldplus-service.exe` (`28,756,992` bytes), and `ShieldPlus_0.1.0-alpha.1_x64-setup.exe` (`9,338,742` bytes, `8.91 MiB`). Checksums recorded in [SHA256SUMS.txt](evidence/SHA256SUMS.txt).
+- **Release Build (`scripts/build-release.ps1`)**: Exit `0` — built `shieldplus-desktop.exe` (`12,236,288` bytes), `shieldplus-service.exe` (`28,761,600` bytes), and `ShieldPlus_0.1.0-alpha.1_x64-setup.exe` (`9,334,715` bytes, `8.90 MiB`). Checksums recorded in [SHA256SUMS.txt](evidence/SHA256SUMS.txt).
 - **NSIS Silent Install, In-Place Upgrade & Uninstall**:
   - Clean silent install (`/S`): Exit `0`, installed `15` files under `%LOCALAPPDATA%\ShieldPlus\` preserving `resources/rules/`, `resources/feeds/`, and `extensions/shieldplus-browser/rules/`.
   - In-place reinstall over existing installation (`/S`): Exit `0`, `15` files intact.

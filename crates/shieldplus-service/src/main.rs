@@ -52,7 +52,7 @@ fn service_main(_: Vec<std::ffi::OsString>) {
 #[cfg(windows)]
 fn serve() -> windows_service::Result<()> {
     use shieldplus_service::{SERVICE_NAME, config::ServiceConfig, server::ServiceHost};
-    use std::{sync::mpsc, time::Duration};
+    use std::{os::windows::io::AsRawHandle, sync::mpsc, time::Duration};
     use windows_service::{
         service::{
             ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
@@ -72,6 +72,9 @@ fn serve() -> windows_service::Result<()> {
         _ => ServiceControlHandlerResult::NotImplemented,
     })?;
 
+    let scm_state_dir =
+        shieldplus_windows::system::query_service_state_directory(handle.as_raw_handle());
+
     let mut status = ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: ServiceState::StartPending,
@@ -83,16 +86,17 @@ fn serve() -> windows_service::Result<()> {
     };
     handle.set_service_status(status.clone())?;
 
-    let mut host = match ServiceHost::start(ServiceConfig::from_args(&[])) {
-        Ok(h) => h,
-        Err(err) => {
-            eprintln!("ShieldPlus service initialization error: {err}");
-            status.current_state = ServiceState::Stopped;
-            status.exit_code = ServiceExitCode::Win32(1);
-            let _ = handle.set_service_status(status);
-            return Ok(());
-        }
-    };
+    let mut host =
+        match ServiceHost::start(ServiceConfig::from_args_with_state_dir(&[], scm_state_dir)) {
+            Ok(h) => h,
+            Err(err) => {
+                eprintln!("ShieldPlus service initialization error: {err}");
+                status.current_state = ServiceState::Stopped;
+                status.exit_code = ServiceExitCode::Win32(1);
+                let _ = handle.set_service_status(status);
+                return Ok(());
+            }
+        };
 
     status.current_state = ServiceState::Running;
     status.controls_accepted = ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN;

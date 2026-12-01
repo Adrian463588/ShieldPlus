@@ -1,0 +1,2 @@
+# Preserve byte-exact LF contents inside cryptographically signed resource manifests/bundles
+resources/** -text

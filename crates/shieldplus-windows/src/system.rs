@@ -13,7 +13,7 @@ use windows::{
             SPDRP_DRIVER, SPDRP_MFG, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
             SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
         },
-        Foundation::{ERROR_NO_MORE_ITEMS, RPC_E_CHANGED_MODE},
+        Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_NO_MORE_ITEMS, RPC_E_CHANGED_MODE},
         System::{
             Com::{
                 CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -24,6 +24,9 @@ use windows::{
                 HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WRITE,
                 REG_BINARY, REG_DWORD, REG_QWORD, REG_SZ, REG_VALUE_TYPE, RegCloseKey,
                 RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+            },
+            Services::{
+                GetServiceDirectory, SERVICE_STATUS_HANDLE, ServiceDirectoryPersistentState,
             },
             Threading::{
                 GetCurrentProcess, GetProcessMitigationPolicy, ProcessASLRPolicy,
@@ -69,6 +72,45 @@ pub fn query_power_and_gaming_state() -> (Option<bool>, bool) {
     });
 
     (on_battery, fullscreen)
+}
+
+/// Queries the SCM-managed persistent state directory for an active Windows service handle.
+#[must_use]
+pub fn query_service_state_directory(raw_status_handle: *mut c_void) -> Option<PathBuf> {
+    if raw_status_handle.is_null() {
+        return None;
+    }
+    let h_status = SERVICE_STATUS_HANDLE(raw_status_handle);
+    let mut needed = 0_u32;
+    // SAFETY: Queries required UTF-16 buffer length for the registered `SERVICE_STATUS_HANDLE`.
+    #[allow(unsafe_code)]
+    let err = unsafe {
+        GetServiceDirectory(
+            h_status,
+            ServiceDirectoryPersistentState,
+            None,
+            &raw mut needed,
+        )
+    };
+    if (err != ERROR_INSUFFICIENT_BUFFER.0 && err != 0) || needed == 0 {
+        return None;
+    }
+    let mut buf = vec![0_u16; needed as usize];
+    // SAFETY: `buf` is allocated with `needed` UTF-16 characters as reported by `GetServiceDirectory`.
+    #[allow(unsafe_code)]
+    let err2 = unsafe {
+        GetServiceDirectory(
+            h_status,
+            ServiceDirectoryPersistentState,
+            Some(&mut buf),
+            &raw mut needed,
+        )
+    };
+    if err2 != 0 {
+        return None;
+    }
+    let text = from_wide_nul(&buf);
+    (!text.is_empty()).then(|| PathBuf::from(text))
 }
 
 /// Reads documented Windows desktop capability consent & last-used telemetry for camera and microphone.
