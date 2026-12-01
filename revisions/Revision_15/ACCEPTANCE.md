@@ -11,7 +11,7 @@ The [Revision 14 acceptance index](../Revision_14/ACCEPTANCE.md) covers the cros
 | E14-F02 Regression | NOT RUN | Local Windows workspace, live ClamAV, frontend and native desktop checks passed. Full G1–G9 and native feature acceptance remain open. |
 | E14-F03 Security | BLOCKED | Standard local execution and race checks are covered. Independent assurance and production signing approval remain open. |
 | E14-F04 Performance | NOT RUN | Desktop and service idle measurements and single-run Ollama latency are available. Full concurrent workload and hardware matrix coverage remain open. |
-| E14-F05 Product installer | BLOCKED | The unsigned 0.1.0-alpha.2 candidate built locally. Its extracted desktop payload passed byte-level SHA-256 verification. See the PR checks for the hosted clean install, upgrade, rollback and uninstall results. Production binaries require Authenticode approval and signing. |
+| E14-F05 Product installer | BLOCKED | The unsigned 0.1.0-alpha.2 candidate passed clean install, upgrade, manual rollback and uninstall on a hosted Windows runner. Both data fixtures survived. Production binaries require Authenticode approval and signing. [Lifecycle evidence](https://github.com/Adrian463588/ShieldPlus/actions/runs/46735005465/job/142956363529). |
 | E14-F06 Evidence | BLOCKED | Generated SPDX 2.3 inventory of 673 Cargo and npm entries with unique identifiers. The release script emits artifact and resource hashes locally. Production release approval remains open. |
 
 Ollama downloads, live cloud enrollment, background integrity monitoring, detection correlation and the full native feature and performance matrices retain their Revision 14 gates.
