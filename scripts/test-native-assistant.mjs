@@ -94,11 +94,20 @@ try {
   await inspect.click();
   const sha = createHash('sha256').update(original).digest('hex');
   await page.getByText(sha, { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Set baseline' }).click();
-  await page.getByText('Content matches baseline', { exact: true }).waitFor();
-  await writeFile(fixture, 'Changed benign fixture.\n');
-  await inspect.click();
-  await page.getByText('Content changed from baseline', { exact: true }).waitFor();
+  const isolated = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_ENVIRONMENT === 'github-hosted';
+  if (isolated) {
+    await page.getByRole('button', { name: 'Set baseline' }).click();
+    await page.getByText('Content matches baseline', { exact: true }).waitFor();
+    await writeFile(fixture, 'Changed benign fixture.\n');
+    await page.reload();
+    await page.getByRole('button', { name: 'Check saved file' }).click();
+    await page.getByText('Content changed from baseline', { exact: true }).waitFor();
+    page.once('dialog', (dialog) => void dialog.accept());
+    await page.getByRole('button', { name: 'Remove baseline' }).click();
+    await page.getByRole('button', { name: 'Check saved file' }).waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: 'Sample resources' }).click();
+    await page.getByText('CPU usage', { exact: true }).waitFor();
+  }
   await fileControl.fill(join(process.env.WINDIR, 'System32', 'cmd.exe'));
   await inspect.click();
   await page.getByText(/PE · machine 0x[0-9a-f]+ · \d+ sections/).waitFor();
@@ -109,7 +118,7 @@ try {
   assert.match(sample, /CPU usage\d+%/);
   assert.match(sample, /Memory in use\d/);
   await page.screenshot({ path: join(evidence, 'device-native.png') });
-  console.log(JSON.stringify({ check: 'deviceAndFileInspection', actualResources: true, verifiedHash: true, fileChanged: true }));
+  console.log(JSON.stringify({ check: 'deviceAndFileInspection', actualResources: true, verifiedHash: true, baselinePersistence: isolated ? 'passed' : 'not run on host' }));
 
   await page.getByRole('button', { name: 'List installed apps' }).click();
   await page.locator('.app-inventory li').first().waitFor();

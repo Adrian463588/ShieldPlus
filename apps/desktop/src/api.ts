@@ -689,3 +689,15 @@ export const getDeviceSample = () => invoke<DeviceSample>('get_device_sample');
 export type InstalledSoftware = { name: string; version: string | null; publisher: string | null };
 export const getSoftwareInventory = () => invoke<InstalledSoftware[]>('get_software_inventory');
 export const inspectLocalFile = (path: string) => invoke<FileObservation>('inspect_local_file', { path });
+export type SavedBaseline = {
+  path: string;
+  revision: string;
+  approvedAt: number;
+  observation: FileObservation;
+  previous: { approvedAt: number; sha256: string }[];
+};
+export const getIntegrityBaseline = () => invoke<SavedBaseline | null>('get_integrity_baseline');
+export const saveIntegrityBaseline = (path: string, sha256: string, revision: string | null) =>
+  invoke<SavedBaseline>('save_integrity_baseline', { approval: { path, sha256, revision } });
+export const removeIntegrityBaseline = (revision: string | null) =>
+  invoke<void>('remove_integrity_baseline', { revision });

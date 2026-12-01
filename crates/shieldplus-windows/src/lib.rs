@@ -2,6 +2,7 @@
 
 pub mod fs;
 pub mod inspection;
+pub mod integrity;
 pub mod network;
 pub mod pipe;
 pub mod system;

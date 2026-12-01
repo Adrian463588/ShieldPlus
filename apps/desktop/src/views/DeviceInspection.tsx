@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  getDeviceSample, getSoftwareInventory, inspectLocalFile, readableApiError,
-  type DeviceSample, type FileObservation, type InstalledSoftware,
+  getDeviceSample, getIntegrityBaseline, getSoftwareInventory, inspectLocalFile, readableApiError,
+  removeIntegrityBaseline, saveIntegrityBaseline,
+  type DeviceSample, type FileObservation, type InstalledSoftware, type SavedBaseline,
 } from '../api';
-import { formatBytes } from './format';
+import { formatBytes, formatUnixTime } from './format';
 
 const signatureLabels: Record<FileObservation['signature'], string> = {
   verifiedOffline: 'Verified using Windows trust cache',
@@ -16,10 +17,25 @@ export function DeviceInspection() {
   const [sample, setSample] = useState<DeviceSample | null>(null);
   const [path, setPath] = useState('');
   const [observed, setObserved] = useState<FileObservation | null>(null);
-  const [baseline, setBaseline] = useState<{ path: string; sha256: string } | null>(null);
-  const [pending, setPending] = useState<'device' | 'file' | 'software' | null>(null);
+  const [baseline, setBaseline] = useState<SavedBaseline | null>(null);
+  const [baselineStatus, setBaselineStatus] = useState<'loading' | 'ready' | 'unreadable'>('loading');
+  const [pending, setPending] = useState<'device' | 'file' | 'software' | 'baseline' | null>(null);
   const [software, setSoftware] = useState<InstalledSoftware[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getIntegrityBaseline().then(
+      (saved) => {
+        if (active) {
+          setBaseline(saved);
+          setBaselineStatus('ready');
+        }
+      },
+      () => { if (active) setBaselineStatus('unreadable'); },
+    );
+    return () => { active = false; };
+  }, []);
 
   async function measure() {
     setPending('device');
@@ -33,14 +49,43 @@ export function DeviceInspection() {
     }
   }
 
-  async function inspect() {
+  async function inspect(target: string) {
     setPending('file');
     setError(null);
     setObserved(null);
     try {
-      setObserved(await inspectLocalFile(path.trim()));
+      setObserved(await inspectLocalFile(target));
     } catch (reason) {
       setError(readableApiError(reason, 'Unable to inspect this file.'));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function saveBaseline() {
+    if (!observed || baselineStatus !== 'ready') return;
+    if (baseline && !window.confirm('Replace the saved baseline with this file and SHA-256?')) return;
+    setPending('baseline');
+    setError(null);
+    try {
+      setBaseline(await saveIntegrityBaseline(path.trim(), observed.sha256, baseline?.revision ?? null));
+    } catch (reason) {
+      setError(readableApiError(reason, 'Could not save this baseline.'));
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function forgetBaseline() {
+    if (!window.confirm('Remove the saved baseline and its approval history?')) return;
+    setPending('baseline');
+    setError(null);
+    try {
+      await removeIntegrityBaseline(baseline?.revision ?? null);
+      setBaseline(null);
+      setBaselineStatus('ready');
+    } catch (reason) {
+      setError(readableApiError(reason, 'Could not remove this baseline.'));
     } finally {
       setPending(null);
     }
@@ -88,10 +133,10 @@ export function DeviceInspection() {
           </dl>
         ) : null}
       </section>
-      <section className="surface-panel" aria-labelledby="file-inspection-heading" aria-busy={pending === 'file'}>
+      <section className="surface-panel" aria-labelledby="file-inspection-heading" aria-busy={pending === 'file' || pending === 'baseline'}>
         <h2 id="file-inspection-heading" className="panel-title">File integrity and signature</h2>
-        <p id="file-inspection-hint" className="muted-note">Choose a file on a local fixed drive, up to 64 MiB. A comparison baseline stays in this tab.</p>
-        <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void inspect(); }}>
+        <p id="file-inspection-hint" className="muted-note">Choose a file on a local fixed drive, up to 64 MiB. An approved baseline is saved to your Windows profile.</p>
+        <form className="form-grid" onSubmit={(event) => { event.preventDefault(); void inspect(path.trim()); }}>
           <div className="field">
             <label htmlFor="inspect-path">Local file path</label>
             <input
@@ -104,10 +149,10 @@ export function DeviceInspection() {
             <button type="submit" className="btn btn-primary" disabled={!path.trim() || pending !== null}>
               {pending === 'file' ? 'Inspecting…' : 'Inspect file'}
             </button>
-            {observed ? (
+            {observed && baselineStatus === 'ready' ? (
               <button type="button" className="btn" disabled={pending !== null}
-                onClick={() => setBaseline({ path: path.trim(), sha256: observed.sha256 })}>
-                {baseline?.path === path.trim() ? 'Replace baseline' : 'Set baseline'}
+                onClick={() => void saveBaseline()}>
+                {baseline ? 'Replace baseline' : 'Set baseline'}
               </button>
             ) : null}
           </div>
@@ -122,8 +167,33 @@ export function DeviceInspection() {
             <dd className="kv-val">{signatureLabels[observed.signature]}{observed.publisher ? ` · ${observed.publisher}` : ''}</dd>
             <dt className="kv-key">Baseline comparison</dt>
             <dd className="kv-val">{baseline?.path !== path.trim() ? 'No baseline for this path'
-              : baseline.sha256 === observed.sha256 ? 'Content matches baseline' : 'Content changed from baseline'}</dd>
+              : baseline.observation.sha256 === observed.sha256 ? 'Content matches baseline' : 'Content changed from baseline'}</dd>
           </dl>
+        ) : null}
+        {baselineStatus === 'loading' ? <p className="muted-note" role="status">Loading saved baseline…</p> : null}
+        {baselineStatus === 'unreadable' ? (
+          <div className="inline-alert error" role="alert">
+            Saved baseline could not be read.{' '}
+            <button type="button" className="btn" disabled={pending !== null} onClick={() => void forgetBaseline()}>
+              Remove unreadable baseline
+            </button>
+          </div>
+        ) : null}
+        {baseline ? (
+          <div className="field">
+            <p className="muted-note inspection-hash">
+              Saved {formatUnixTime(baseline.approvedAt)} · {baseline.path}
+            </p>
+            <div className="assistant-actions">
+              <button type="button" className="btn" disabled={pending !== null} onClick={() => {
+                setPath(baseline.path);
+                void inspect(baseline.path);
+              }}>Check saved file</button>
+              <button type="button" className="btn" disabled={pending !== null} onClick={() => void forgetBaseline()}>
+                Remove baseline
+              </button>
+            </div>
+          </div>
         ) : null}
       </section>
       <section className="surface-panel" aria-labelledby="device-software-heading" aria-busy={pending === 'software'}>

@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use windows::{
     Win32::{
@@ -37,7 +37,7 @@ use windows::{
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileObservation {
     pub bytes: u64,
@@ -48,7 +48,7 @@ pub struct FileObservation {
     pub publisher: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SignatureStatus {
     VerifiedOffline,
