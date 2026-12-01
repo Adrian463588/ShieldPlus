@@ -37,5 +37,7 @@ Canonical product feature IDs and business rules: [PRD](PRD.md); architecture an
 | `inspect_local_file` | Read-only SHA-256, bounded PE header metadata and offline embedded Authenticode status. Local fixed drive, 64 MiB file limit. |
 | `get_device_sample` | One Windows CPU, memory and local capacity sample, with unavailable values explicit. |
 | `get_software_inventory` | Up to 512 installed desktop app metadata records. |
+| `get_integrity_baseline` | The main desktop window can read one current-user protected baseline. |
+| `save_integrity_baseline`, `remove_integrity_baseline` | Explicit approval, current baseline revision check and atomic persistence. Saving verifies the file's reviewed hash again. |
 
 These commands are desktop-only. Suggestions route to the existing service authorization and confirmation paths. The named-pipe protocol and schema remain on their existing versions.
