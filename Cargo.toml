@@ -1,5 +1,10 @@
 [workspace]
-members = ["crates/shieldplus-contracts", "crates/shieldplus-scanner", "apps/desktop/src-tauri"]
+members = [
+    "crates/shieldplus-contracts",
+    "crates/shieldplus-scanner",
+    "crates/shieldplus-service",
+    "apps/desktop/src-tauri",
+]
 resolver = "3"
 
 [workspace.package]

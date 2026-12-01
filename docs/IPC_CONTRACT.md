@@ -17,5 +17,11 @@ The desktop shell currently exposes typed in-process Tauri commands; this is not
 - These remain in-process desktop Tauri commands. The fixed history page size and typed entry/page structs do not add frontend database access or broaden Tauri capabilities.
 - The app-data database is currently written by the unprivileged desktop process. Service ownership, pipe authentication, authorization, and reconnection remain required and block Sprint 1–3 acceptance.
 
+## SCM process state (Revision 12)
+
+`get_runtime_status` reads the local `ShieldPlusSecurityService` SCM entry with `CONNECT` and `QUERY_STATUS`. No Tauri permissions or request parameters are added. Running, stopped, paused, transitioning and absent states have distinct messages. Failed reads report unknown service state. The result is a snapshot when requested and provides process state only. Background scanning coverage stays unavailable even when SCM reports Running.
+
+Authenticated scan commands, ownership and event subscriptions still require the versioned named-pipe contract at the top of this document.
+
 ## Revision 02 alignment
 Canonical product feature IDs and business rules: [PRD](PRD.md); architecture and proposed ERD extensions: [ARCHITECTURE](ARCHITECTURE.md); [traceability](REQUIREMENTS_TRACEABILITY.md). Use [agent tool registry](AGENT_TOOLCHAIN.md), [revision workflow](REVISION_WORKFLOW.md) and [wireframe workflow](WIREFRAME_WORKFLOW.md) for current governance. Historical baseline remains intact; proposed schema/IPC additions require approved migration/change delta before implementation.

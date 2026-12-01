@@ -198,7 +198,7 @@ export function App() {
 
           <footer className="page-footer">
             <span>ShieldPlus Sprint 1 · local scan foundation</span>
-            <span>Quick Scan reports are stored locally. Background service, verified YARA-X rules, and complete protection are unavailable.</span>
+            <span>Quick Scan reports are stored locally. Background scanning and verified YARA-X rules are unavailable.</span>
           </footer>
         </div>
       </main>
@@ -246,7 +246,7 @@ function Dashboard({ status, bridgeState }: { status: RuntimeStatus | null; brid
         </div>
         <div className="action-row">
           <a className="action-card" href="#/quick-scan"><strong>Open Quick Scan</strong><span>ClamAV runs only when its native engine is configured.</span></a>
-          <a className="action-card" href="#/protection"><strong>Review protection status</strong><span>YARA-X rules and background service are unavailable.</span></a>
+          <a className="action-card" href="#/protection"><strong>Review protection status</strong><span>See the current coverage and background scanning status.</span></a>
           <a className="action-card" href="#/settings"><strong>Set appearance</strong><span>Theme preference is saved locally in this app.</span></a>
         </div>
       </section>

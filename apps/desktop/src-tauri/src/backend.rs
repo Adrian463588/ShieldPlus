@@ -19,6 +19,7 @@ use shieldplus_contracts::{
     },
 };
 use shieldplus_scanner::clamav::{ClamAvScanSummary, ClamAvScanner, ScanTermination};
+use shieldplus_service::{ServiceReadiness, read_status};
 use tauri::{State, ipc::Channel};
 use uuid::Uuid;
 
@@ -340,18 +341,45 @@ fn build_runtime_status(
     RuntimeStatus {
         protection: CapabilityStatus {
             state: CapabilityState::Unknown,
-            reason: "Complete protection is unavailable because verified YARA-X rules and the Windows Security Service are not connected.",
+            reason: "Complete protection requires verified YARA-X rules and background scanning.",
         },
         clamav,
         yara_x: engine_status(
             EngineStatusState::Unavailable,
             "No verified YARA-X rule generation is configured.",
         ),
-        windows_service: engine_status(
-            EngineStatusState::NotImplemented,
-            "The Windows Security Service is not implemented.",
-        ),
+        windows_service: service_status(read_status()),
     }
+}
+
+fn service_status(readiness: ServiceReadiness) -> EngineStatus {
+    let (state, reason) = match readiness {
+        ServiceReadiness::Running => (
+            EngineStatusState::Available,
+            "Windows reports that the service process is running. Background scanning is unavailable.",
+        ),
+        ServiceReadiness::Stopped => (
+            EngineStatusState::Unavailable,
+            "The Windows service is stopped.",
+        ),
+        ServiceReadiness::Pending => (
+            EngineStatusState::Unavailable,
+            "The Windows service is changing state.",
+        ),
+        ServiceReadiness::Paused => (
+            EngineStatusState::Unavailable,
+            "The Windows service is paused.",
+        ),
+        ServiceReadiness::NotInstalled => (
+            EngineStatusState::Unavailable,
+            "The Windows service is not installed.",
+        ),
+        ServiceReadiness::Unknown => (
+            EngineStatusState::Error,
+            "Windows service status could not be read.",
+        ),
+    };
+    engine_status(state, reason)
 }
 
 fn engine_status(state: EngineStatusState, reason: &str) -> EngineStatus {
@@ -523,9 +551,28 @@ mod tests {
     use shieldplus_scanner::clamav::ClamAvFinding;
 
     use super::{
-        AppState, ClamAvScanSummary, EngineOutcome, QuickScanPlan, ScanTermination,
-        add_quick_target, build_scan_report,
+        AppState, ClamAvScanSummary, EngineOutcome, EngineStatusState, QuickScanPlan,
+        ScanTermination, ServiceReadiness, add_quick_target, build_scan_report, service_status,
     };
+
+    #[test]
+    fn service_readiness_is_reported_separately_from_scan_coverage() {
+        let running = service_status(ServiceReadiness::Running);
+        assert_eq!(running.state, EngineStatusState::Available);
+        assert!(
+            running
+                .reason
+                .contains("Background scanning is unavailable")
+        );
+        assert_eq!(
+            service_status(ServiceReadiness::NotInstalled).state,
+            EngineStatusState::Unavailable
+        );
+        assert_eq!(
+            service_status(ServiceReadiness::Unknown).state,
+            EngineStatusState::Error
+        );
+    }
 
     #[test]
     fn missing_history_storage_is_reported_without_panicking() {
