@@ -10,7 +10,8 @@
     "test": "vitest run",
     "build": "vite build",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build --no-bundle"
+    "tauri:build": "tauri build --no-bundle",
+    "tauri:foundation": "tauri build --config src-tauri/tauri.foundation.conf.json"
   },
   "dependencies": {
     "@tauri-apps/api": "2.13.0",

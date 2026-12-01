@@ -46,5 +46,29 @@ jobs:
       - run: npm run typecheck
       - run: npm run test
       - run: npm run build
-      - run: npm run tauri:build
+      - run: npm run tauri:foundation
+      - name: Install and remove the foundation shell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = @(Get-ChildItem -LiteralPath '../../target/release/bundle/nsis' -Filter '*-setup.exe' -File)
+          if ($installer.Count -ne 1) { throw 'Expected one foundation installer.' }
+
+          $installDir = Join-Path $env:LOCALAPPDATA 'ShieldPlus Foundation'
+          if (Test-Path -LiteralPath $installDir) { throw 'Expected a fresh installation directory.' }
+
+          $setup = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Installer exit code $($setup.ExitCode)." }
+          $uninstaller = Join-Path $installDir 'uninstall.exe'
+          $app = @(Get-ChildItem -LiteralPath $installDir -Filter '*.exe' -File | Where-Object Name -ne 'uninstall.exe')
+          if ($app.Count -ne 1 -or !(Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
+            throw 'Installed application or uninstaller was missing.'
+          }
+          Write-Host "Installed $($app[0].Name) with exit code 0."
+
+          $remove = Start-Process -FilePath $uninstaller -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($remove.ExitCode -ne 0 -or (Test-Path -LiteralPath $app[0].FullName)) {
+            throw "Removal returned $($remove.ExitCode) or left the installed application behind."
+          }
+          Write-Host 'Uninstalled foundation shell with exit code 0.'
 
