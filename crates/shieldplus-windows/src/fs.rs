@@ -1,7 +1,7 @@
 use std::{
     ffi::c_void,
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -12,15 +12,19 @@ use windows::{
             CloseHandle, ERROR_IO_PENDING, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
         },
         Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ACTION_ADDED, FILE_ACTION_MODIFIED,
-            FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME, FILE_ACTION_RENAMED_OLD_NAME,
-            FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-            FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED, FILE_LIST_DIRECTORY,
-            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME,
-            FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION, FILE_SHARE_DELETE,
-            FILE_SHARE_READ, FILE_SHARE_WRITE, FindFirstVolumeW, FindNextVolumeW, FindVolumeClose,
-            GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle, GetVolumeInformationW,
+            BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_ACTION_ADDED,
+            FILE_ACTION_MODIFIED, FILE_ACTION_REMOVED, FILE_ACTION_RENAMED_NEW_NAME,
+            FILE_ACTION_RENAMED_OLD_NAME, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN,
+            FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FLAG_OVERLAPPED,
+            FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED, FILE_NOTIFY_CHANGE_DIR_NAME,
+            FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_INFORMATION,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_MODE, FILE_SHARE_READ,
+            FILE_SHARE_WRITE, FileDispositionInfo, FindFirstVolumeW, FindNextVolumeW,
+            FindVolumeClose, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
+            GetFinalPathNameByHandleW, GetLongPathNameW, GetVolumeInformationW,
             GetVolumePathNamesForVolumeNameW, OPEN_EXISTING, ReadDirectoryChangesW,
+            SetFileInformationByHandle,
         },
         System::{
             IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
@@ -46,6 +50,15 @@ pub struct FileIdentity {
     pub size_bytes: u64,
     pub modified_unix_seconds: u64,
     pub is_reparse_point: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct CleanupFileIdentity {
+    volume_and_index: (u32, u32, u32),
+    creation_time: (u32, u32),
+    write_time: (u32, u32),
+    pub size_bytes: u64,
+    pub modified_unix_seconds: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,6 +143,122 @@ pub fn inspect_file_identity(path: &Path) -> io::Result<FileIdentity> {
         modified_unix_seconds,
         is_reparse_point,
     })
+}
+
+/// Returns the identity of an ordinary, single-link file that can be opened exclusively for cleanup.
+///
+/// # Errors
+/// Returns an error for files outside the approved path form, changed paths, or unavailable files.
+pub fn cleanup_file_identity(path: &Path) -> io::Result<CleanupFileIdentity> {
+    open_cleanup_file(path).map(|(_, identity)| identity)
+}
+
+/// Deletes the exact file represented by the reviewed identity using its validated Windows handle.
+///
+/// # Errors
+/// Returns an error when the file is unavailable, changed, or the operating system refuses deletion.
+pub fn remove_reviewed_file(path: &Path, expected: &CleanupFileIdentity) -> io::Result<u64> {
+    let (handle, current) = open_cleanup_file(path)?;
+    if &current != expected {
+        return Err(io::Error::other("The file changed after preview."));
+    }
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: The open handle has DELETE access and the initialized disposition lives through the call.
+    #[allow(unsafe_code)]
+    unsafe {
+        SetFileInformationByHandle(
+            handle.0,
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            u32::try_from(size_of::<FILE_DISPOSITION_INFO>()).unwrap_or_default(),
+        )
+    }
+    .map_err(|reason| io::Error::other(reason.to_string()))?;
+    Ok(current.size_bytes)
+}
+
+fn open_cleanup_file(path: &Path) -> io::Result<(OwnedHandle, CleanupFileIdentity)> {
+    let mut parts = path.components();
+    let valid = matches!(parts.next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        && parts.next() == Some(Component::RootDir)
+        && parts.all(|part| matches!(part, Component::Normal(name) if !name.to_string_lossy().contains([':', '\0'])));
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "File is outside the cleanup path policy.",
+        )
+    };
+    if !valid {
+        return Err(invalid());
+    }
+    let wide = wide_null(path);
+    let mut name = vec![0; 32_768];
+    // SAFETY: The input is NUL-terminated and the output owns the full writable buffer.
+    #[allow(unsafe_code)]
+    let requested_len =
+        unsafe { GetLongPathNameW(PCWSTR(wide.as_ptr()), Some(&mut name)) } as usize;
+    if requested_len == 0 || requested_len >= name.len() {
+        return Err(invalid());
+    }
+    let requested = String::from_utf16(&name[..requested_len]).map_err(|_| invalid())?;
+    // SAFETY: The path is NUL-terminated, the existing-file flag prevents creation, and the final
+    // path and file identity are checked against this same exclusive handle before any deletion.
+    #[allow(unsafe_code)]
+    let handle = OwnedHandle(
+        unsafe {
+            CreateFileW(
+                PCWSTR(wide.as_ptr()),
+                (DELETE | FILE_READ_ATTRIBUTES).0,
+                FILE_SHARE_MODE(0),
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+                None,
+            )
+        }
+        .map_err(|reason| io::Error::other(reason.to_string()))?,
+    );
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: The handle is open and both outputs are writable buffers with known sizes.
+    #[allow(unsafe_code)]
+    let len = unsafe {
+        GetFileInformationByHandle(handle.0, &raw mut info)
+            .map_err(|reason| io::Error::other(reason.to_string()))?;
+        usize::try_from(GetFinalPathNameByHandleW(
+            handle.0,
+            &mut name,
+            FILE_NAME_NORMALIZED,
+        ))
+        .map_err(|_| invalid())?
+    };
+    let forbidden =
+        FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_READONLY;
+    if info.nNumberOfLinks != 1
+        || info.dwFileAttributes & forbidden.0 != 0
+        || len == 0
+        || len >= name.len()
+    {
+        return Err(invalid());
+    }
+    let resolved = String::from_utf16(&name[..len]).map_err(|_| invalid())?;
+    if !resolved.strip_prefix(r"\\?\").is_some_and(|value| {
+        value.eq_ignore_ascii_case(requested.strip_prefix(r"\\?\").unwrap_or(&requested))
+    }) {
+        return Err(invalid());
+    }
+    let tuple = |time: FILETIME| (time.dwHighDateTime, time.dwLowDateTime);
+    let identity = CleanupFileIdentity {
+        volume_and_index: (
+            info.dwVolumeSerialNumber,
+            info.nFileIndexHigh,
+            info.nFileIndexLow,
+        ),
+        creation_time: tuple(info.ftCreationTime),
+        write_time: tuple(info.ftLastWriteTime),
+        size_bytes: (u64::from(info.nFileSizeHigh) << 32) | u64::from(info.nFileSizeLow),
+        modified_unix_seconds: filetime_to_unix_seconds(info.ftLastWriteTime),
+    };
+    Ok((handle, identity))
 }
 
 /// Detects whether a file's backing volume is HDD, SSD, removable, or unknown.

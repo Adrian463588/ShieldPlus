@@ -1,6 +1,12 @@
 #![cfg(windows)]
 
-use std::{cmp::Ordering, fs, path::PathBuf, thread, time::Duration};
+use std::{
+    cmp::Ordering,
+    fs,
+    path::PathBuf,
+    thread,
+    time::{Duration, SystemTime},
+};
 
 use shieldplus_contracts::{
     ipc::{ServiceOperation, ServiceReply, SettingsPatch},
@@ -46,6 +52,107 @@ fn test_config(dir: &TempDir) -> ServiceConfig {
     cfg.resource_dir = Some(res);
     cfg.extension_dir = Some(ext);
     cfg
+}
+
+#[test]
+fn cleanup_is_restricted_to_the_local_session_owner() {
+    let owner = CallerIdentity {
+        pid: 1,
+        sid: "S-1-5-21-1000".to_owned(),
+        is_admin: false,
+        is_same_user: true,
+    };
+    assert!(
+        authorize_operation(
+            &ServiceOperation::PreviewCleanup,
+            &owner,
+            &owner.sid,
+            ServiceRuntimeMode::LocalSession
+        )
+        .is_ok()
+    );
+    assert!(
+        authorize_operation(
+            &ServiceOperation::PreviewCleanup,
+            &owner,
+            "S-1-5-19",
+            ServiceRuntimeMode::LocalSession
+        )
+        .is_err()
+    );
+    assert!(
+        authorize_operation(
+            &ServiceOperation::PreviewCleanup,
+            &owner,
+            &owner.sid,
+            ServiceRuntimeMode::ScmService
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn cleanup_preview_authorizes_only_unchanged_files_and_cannot_be_replayed() {
+    let dir = TempDir::new().expect("isolated work directory");
+    let profile = fs::canonicalize(dir.path()).unwrap().join("profile");
+    let temp = profile.join("Temp");
+    fs::create_dir_all(&temp).unwrap();
+    let reviewed = temp.join("approved.txt");
+    let changed = temp.join("changed.txt");
+    for path in [&reviewed, &changed] {
+        fs::write(path, b"old").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(3600)),
+            )
+            .unwrap();
+        for _ in 0..20 {
+            if shieldplus_windows::fs::cleanup_file_identity(path).is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let identity = shieldplus_windows::fs::cleanup_file_identity(path)
+            .expect("fixture must resolve to an exclusive cleanup handle");
+        assert_eq!(identity.size_bytes, 3);
+    }
+
+    let mut cfg = test_config(&dir);
+    cfg.mode = ServiceRuntimeMode::LocalSession;
+    cfg.data_dir = dir.path().join("service");
+    cfg.local_app_data = Some(profile);
+    let pipe = cfg.pipe_name.clone();
+    let _host = ServiceHost::start(cfg).expect("start isolated service");
+    let send = |operation| call_pipe_operation(&pipe, Duration::from_secs(3), operation);
+    let ServiceReply::CleanupPreview(preview) =
+        send(ServiceOperation::PreviewCleanup).expect("cleanup preview")
+    else {
+        panic!("Expected cleanup preview");
+    };
+    assert_eq!(preview.total_bytes, 6);
+    assert_eq!(preview.candidates.len(), 1);
+    fs::write(&changed, b"changed benign file").unwrap();
+    let execute = || ServiceOperation::ExecuteCleanup {
+        preview_id: preview.preview_id.clone(),
+        candidate_ids: vec![preview.candidates[0].id.clone()],
+    };
+    let ServiceReply::CleanupOutcome(outcome) = send(execute()).expect("cleanup outcome") else {
+        panic!("Expected cleanup outcome");
+    };
+    assert_eq!(
+        (
+            outcome.deleted_files,
+            outcome.freed_bytes,
+            outcome.skipped_files
+        ),
+        (1, 3, 1)
+    );
+    assert!(!reviewed.exists());
+    assert_eq!(fs::read(changed).unwrap(), b"changed benign file");
+    assert_eq!(send(execute()).unwrap_err().code, ApiErrorCode::Conflict);
 }
 
 #[test]

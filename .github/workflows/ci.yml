@@ -59,6 +59,7 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm run test
       - run: npm run build
       - run: npm run tauri:foundation
@@ -86,4 +87,66 @@ jobs:
             throw "Removal returned $($remove.ExitCode) or left the installed application behind."
           }
           Write-Host 'Uninstalled foundation shell with exit code 0.'
+
+  product-installer:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d3c81b83e1004009352cc9078a38c04f49cd307b
+          path: installer-baseline
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.11.0
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # verified 2026-11-30
+        with:
+          toolchain: 1.100.0
+          targets: x86_64-pc-windows-msvc
+      - name: Build the baseline and candidate Windows installers
+        timeout-minutes: 35
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseTarget = Join-Path $env:RUNNER_TEMP 'shieldplus-product-baseline'
+          $candTarget = Join-Path $env:RUNNER_TEMP 'shieldplus-product-candidate'
+          $baseline = Join-Path $env:GITHUB_WORKSPACE 'installer-baseline'
+          $evidence = Join-Path $env:RUNNER_TEMP 'shieldplus-package-evidence'
+          function Get-NsisDesktopHash([string] $path) {
+            # Tauri restores the standalone executable after packaging its NSIS-marked copy.
+            $bytes = [IO.File]::ReadAllBytes($path)
+            $encoding = [Text.Encoding]::Latin1
+            $marker = '__TAURI_BUNDLE_TYPE_VAR_UNK'
+            $offset = $encoding.GetString($bytes).IndexOf($marker, [StringComparison]::Ordinal)
+            if ($offset -lt 0) { throw 'Tauri bundle marker was missing from the standalone executable.' }
+            $encoding.GetBytes('__TAURI_BUNDLE_TYPE_VAR_NSS').CopyTo($bytes, $offset)
+            return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+          }
+          npm --prefix (Join-Path $baseline 'apps/desktop') ci
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline npm install failed.' }
+          npm --prefix apps/desktop ci
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate npm install failed.' }
+          $env:CARGO_TARGET_DIR = $baseTarget
+          & ./scripts/build-release.ps1 -SourceDirectory $baseline -EvidenceDirectory (Join-Path $evidence 'baseline')
+          $baselineHash = Get-NsisDesktopHash (Join-Path $baseTarget 'release/shieldplus-desktop.exe')
+          $env:CARGO_TARGET_DIR = $candTarget
+          & ./scripts/build-release.ps1 -EvidenceDirectory (Join-Path $evidence 'candidate') -ProductVersion '0.1.0-alpha.2'
+          $candidateHash = Get-NsisDesktopHash (Join-Path $candTarget 'release/shieldplus-desktop.exe')
+          node ./scripts/generate-sbom.mjs (Join-Path $evidence 'candidate') '0.1.0-alpha.2'
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate SBOM generation failed.' }
+          "SHIELDPLUS_BASELINE_DESKTOP_HASH=$baselineHash" >> $env:GITHUB_ENV
+          "SHIELDPLUS_CANDIDATE_DESKTOP_HASH=$candidateHash" >> $env:GITHUB_ENV
+
+      - name: Exercise the Windows product installer
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $baseNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-baseline/release/bundle/nsis/ShieldPlus_0.1.0-alpha.1_x64-setup.exe'
+          $candNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-candidate/release/bundle/nsis/ShieldPlus_0.1.0-alpha.2_x64-setup.exe'
+          & ./scripts/test-product-installer.ps1 -BaselineInstaller $baseNsis -CandidateInstaller $candNsis -BaselineDesktopHash $env:SHIELDPLUS_BASELINE_DESKTOP_HASH -CandidateDesktopHash $env:SHIELDPLUS_CANDIDATE_DESKTOP_HASH
 
