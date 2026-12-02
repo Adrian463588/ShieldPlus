@@ -109,14 +109,14 @@ jobs:
           toolchain: 1.100.0
           targets: x86_64-pc-windows-msvc
       - name: Build the baseline and candidate Windows installers
-        timeout-minutes: 30
+        timeout-minutes: 35
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:CARGO_TARGET_DIR = Join-Path $env:RUNNER_TEMP 'shieldplus-product-target'
+          $baseTarget = Join-Path $env:RUNNER_TEMP 'shieldplus-product-baseline'
+          $candTarget = Join-Path $env:RUNNER_TEMP 'shieldplus-product-candidate'
           $baseline = Join-Path $env:GITHUB_WORKSPACE 'installer-baseline'
           $evidence = Join-Path $env:RUNNER_TEMP 'shieldplus-package-evidence'
-          $desktop = Join-Path $env:CARGO_TARGET_DIR 'release/shieldplus-desktop.exe'
           function Get-NsisDesktopHash([string] $path) {
             # Tauri restores the standalone executable after packaging its NSIS-marked copy.
             $bytes = [IO.File]::ReadAllBytes($path)
@@ -131,10 +131,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Baseline npm install failed.' }
           npm --prefix apps/desktop ci
           if ($LASTEXITCODE -ne 0) { throw 'Candidate npm install failed.' }
+          $env:CARGO_TARGET_DIR = $baseTarget
           & ./scripts/build-release.ps1 -SourceDirectory $baseline -EvidenceDirectory (Join-Path $evidence 'baseline')
-          $baselineHash = Get-NsisDesktopHash $desktop
+          $baselineHash = Get-NsisDesktopHash (Join-Path $baseTarget 'release/shieldplus-desktop.exe')
+          $env:CARGO_TARGET_DIR = $candTarget
           & ./scripts/build-release.ps1 -EvidenceDirectory (Join-Path $evidence 'candidate') -ProductVersion '0.1.0-alpha.2'
-          $candidateHash = Get-NsisDesktopHash $desktop
+          $candidateHash = Get-NsisDesktopHash (Join-Path $candTarget 'release/shieldplus-desktop.exe')
           node ./scripts/generate-sbom.mjs (Join-Path $evidence 'candidate') '0.1.0-alpha.2'
           if ($LASTEXITCODE -ne 0) { throw 'Candidate SBOM generation failed.' }
           "SHIELDPLUS_BASELINE_DESKTOP_HASH=$baselineHash" >> $env:GITHUB_ENV
@@ -144,6 +146,7 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $bundles = Join-Path $env:RUNNER_TEMP 'shieldplus-product-target/release/bundle/nsis'
-          & ./scripts/test-product-installer.ps1 -BaselineInstaller (Join-Path $bundles 'ShieldPlus_0.1.0-alpha.1_x64-setup.exe') -CandidateInstaller (Join-Path $bundles 'ShieldPlus_0.1.0-alpha.2_x64-setup.exe') -BaselineDesktopHash $env:SHIELDPLUS_BASELINE_DESKTOP_HASH -CandidateDesktopHash $env:SHIELDPLUS_CANDIDATE_DESKTOP_HASH
+          $baseNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-baseline/release/bundle/nsis/ShieldPlus_0.1.0-alpha.1_x64-setup.exe'
+          $candNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-candidate/release/bundle/nsis/ShieldPlus_0.1.0-alpha.2_x64-setup.exe'
+          & ./scripts/test-product-installer.ps1 -BaselineInstaller $baseNsis -CandidateInstaller $candNsis -BaselineDesktopHash $env:SHIELDPLUS_BASELINE_DESKTOP_HASH -CandidateDesktopHash $env:SHIELDPLUS_CANDIDATE_DESKTOP_HASH
 
