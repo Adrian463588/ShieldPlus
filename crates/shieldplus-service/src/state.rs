@@ -17,7 +17,7 @@ use shieldplus_contracts::{
         EngineStatus, EngineStatusState, QuarantineItem, RuntimeStatus, ScanJobStatus, ScanMode,
         ScanProgress, ScanReport, ScanRequest, ScanVerdict,
     },
-    utilities::{CleanupPreview, ShredPreview},
+    utilities::ShredPreview,
 };
 use shieldplus_scanner::{
     YaraScanner,
@@ -52,11 +52,14 @@ pub struct MonitorTelemetry {
     pub recent_burst_events: Vec<(u64, String, String)>,
 }
 
-pub type CleanupPreviewEntry = (u64, CleanupPreview, HashMap<String, Vec<PathBuf>>);
+pub type CleanupPreviewEntry = (
+    u64,
+    HashMap<String, Vec<(PathBuf, shieldplus_windows::fs::CleanupFileIdentity)>>,
+);
 
 #[derive(Debug, Default)]
 pub struct CachedPreviewState {
-    pub cleanup_previews: HashMap<String, CleanupPreviewEntry>,
+    pub cleanup_preview: Option<(String, CleanupPreviewEntry)>,
     pub shred_previews: HashMap<String, (u64, ShredPreview)>,
 }
 
@@ -71,6 +74,7 @@ pub struct ServiceContext {
     pub active_scan: Mutex<Option<ActiveScanHandle>>,
     pub monitor: Mutex<MonitorTelemetry>,
     pub previews: Mutex<CachedPreviewState>,
+    pub cleanup_gate: Mutex<()>,
     pub recent_errors: Mutex<Vec<String>>,
     watcher_control: Mutex<Option<WatcherGroup>>,
 }
@@ -110,6 +114,7 @@ impl ServiceContext {
             active_scan: Mutex::new(None),
             monitor: Mutex::new(MonitorTelemetry::default()),
             previews: Mutex::new(CachedPreviewState::default()),
+            cleanup_gate: Mutex::new(()),
             recent_errors: Mutex::new(Vec::new()),
             watcher_control: Mutex::new(None),
         })

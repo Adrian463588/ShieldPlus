@@ -30,6 +30,7 @@ pub struct ServiceConfig {
     pub resource_dir: Option<PathBuf>,
     pub extension_dir: Option<PathBuf>,
     pub service_user_sid: String,
+    pub local_app_data: Option<PathBuf>,
 }
 
 impl ServiceConfig {
@@ -86,6 +87,9 @@ impl ServiceConfig {
             .unwrap_or_else(|| resolve_writable_data_dir(local_session, scm_state_dir));
         let resource_dir = discover_resource_dir();
         let extension_dir = discover_extension_dir();
+        let local_app_data = (mode == ServiceRuntimeMode::LocalSession)
+            .then(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
+            .flatten();
 
         Self {
             mode,
@@ -94,6 +98,7 @@ impl ServiceConfig {
             resource_dir,
             extension_dir,
             service_user_sid: user_sid,
+            local_app_data,
         }
     }
 }
