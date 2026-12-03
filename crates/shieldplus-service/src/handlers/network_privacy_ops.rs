@@ -11,10 +11,11 @@ use shieldplus_contracts::{
 };
 use shieldplus_windows::{
     network::{
-        OWNED_RULE_PREFIX, apply_owned_firewall_rule, list_active_connections,
-        list_owned_firewall_rules_checked, normalize_firewall_application_path,
-        query_firewall_profiles, remove_owned_firewall_rule, rollback_owned_firewall_rules,
-        sanitize_firewall_port_spec, scoped_rule_name,
+        OWNED_RULE_PREFIX, apply_owned_firewall_rule, enable_firewall_profile,
+        is_windows_access_denied_error, list_active_connections, list_owned_firewall_rules_checked,
+        normalize_firewall_application_path, query_firewall_profiles, remove_owned_firewall_rule,
+        rollback_owned_firewall_rules, sanitize_firewall_port_spec, scoped_rule_name,
+        validate_firewall_application_path,
     },
     system::{
         audit_exploit_mitigations, read_camera_mic_telemetry, read_os_and_installed_software,
@@ -44,6 +45,7 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
             expected_revision,
         } => delete_firewall(ctx, &id, expected_revision),
         ServiceOperation::RollbackFirewallRules => rollback_firewall(ctx),
+        ServiceOperation::EnableFirewallProfile { profile } => enable_fw_profile(ctx, profile),
         ServiceOperation::SetDnsProtection {
             enabled,
             apply_hosts_sinkhole,
@@ -177,8 +179,12 @@ fn apply_firewall(
             message: "Select TCP or UDP protocol when specifying a port.".to_owned(),
         });
     }
-    let display_app = normalize_firewall_application_path(&draft.application_path)
-        .unwrap_or_else(|| "*".to_owned());
+    let validated_app =
+        validate_firewall_application_path(&draft.application_path).map_err(|msg| ApiError {
+            code: ApiErrorCode::InvalidInput,
+            message: msg,
+        })?;
+    let display_app = validated_app.unwrap_or_else(|| "*".to_owned());
 
     let existing = ctx.storage.list_firewall_rules().map_err(map_storage_err)?;
     let target_id = draft
@@ -215,10 +221,8 @@ fn apply_firewall(
         applied_in_windows: true,
     };
 
-    apply_owned_firewall_rule(&entry).map_err(|e| ApiError {
-        code: ApiErrorCode::Unauthorized,
-        message: format!("Windows Firewall policy update failed: {e}"),
-    })?;
+    apply_owned_firewall_rule(&entry)
+        .map_err(|e| map_firewall_err("Windows Firewall policy update failed", &e))?;
 
     ctx.storage
         .upsert_firewall_rule(&entry)
@@ -254,10 +258,8 @@ fn delete_firewall(
             message: "Firewall rule revision conflict; reload and retry.".to_owned(),
         });
     }
-    remove_owned_firewall_rule(&rule.name).map_err(|e| ApiError {
-        code: ApiErrorCode::Unauthorized,
-        message: format!("Unable to remove Windows Firewall rule: {e}"),
-    })?;
+    remove_owned_firewall_rule(&rule.name)
+        .map_err(|e| map_firewall_err("Unable to remove Windows Firewall rule", &e))?;
     ctx.storage
         .delete_firewall_rule(id)
         .map_err(map_storage_err)?;
@@ -272,10 +274,8 @@ fn delete_firewall(
 }
 
 fn rollback_firewall(ctx: &ServiceContext) -> Result<ServiceReply, ApiError> {
-    let removed = rollback_owned_firewall_rules().map_err(|e| ApiError {
-        code: ApiErrorCode::Unauthorized,
-        message: format!("Unable to roll back ShieldPlus firewall rules: {e}"),
-    })?;
+    let removed = rollback_owned_firewall_rules()
+        .map_err(|e| map_firewall_err("Unable to roll back ShieldPlus firewall rules", &e))?;
     ctx.storage
         .clear_firewall_rules()
         .map_err(map_storage_err)?;
@@ -286,6 +286,34 @@ fn rollback_firewall(ctx: &ServiceContext) -> Result<ServiceReply, ApiError> {
         &format!("Removed {removed} ShieldPlus-owned firewall rules while preserving OS defaults."),
     );
     Ok(ServiceReply::FirewallRules(Vec::new()))
+}
+
+fn enable_fw_profile(
+    ctx: &ServiceContext,
+    profile: FirewallProfile,
+) -> Result<ServiceReply, ApiError> {
+    enable_firewall_profile(profile)
+        .map_err(|e| map_firewall_err("Unable to enable Windows Firewall profile", &e))?;
+    ctx.log_event(
+        "firewall",
+        "info",
+        "Windows Firewall profile enabled",
+        &format!("Enabled Windows Firewall protection for {profile:?} profile."),
+    );
+    Ok(ServiceReply::NetworkOverview(Box::new(
+        build_network_overview(ctx)?,
+    )))
+}
+
+fn map_firewall_err(context: &str, detail: &str) -> ApiError {
+    ApiError {
+        code: if is_windows_access_denied_error(detail) {
+            ApiErrorCode::Unauthorized
+        } else {
+            ApiErrorCode::InvalidInput
+        },
+        message: format!("{context}: {detail}"),
+    }
 }
 
 fn set_dns_protection(
@@ -640,6 +668,7 @@ pub enum ElevatedCliCommand {
     FirewallApply(FirewallRuleEntry),
     FirewallRemove { name: String },
     FirewallRollback,
+    FirewallEnableProfile { profile: FirewallProfile },
     SyncHosts { enabled: bool, domains: Vec<String> },
 }
 
@@ -655,6 +684,7 @@ pub fn parse_elevated_cli_args(args: &[String]) -> Option<Result<ElevatedCliComm
         "--elevated-firewall-apply" => Some(parse_elevated_firewall_apply(&args[1..])),
         "--elevated-firewall-remove" => Some(parse_elevated_firewall_remove(&args[1..])),
         "--elevated-firewall-rollback" => Some(Ok(ElevatedCliCommand::FirewallRollback)),
+        "--elevated-firewall-enable-profile" => Some(parse_elevated_enable_profile(&args[1..])),
         "--elevated-sync-hosts" => Some(parse_elevated_sync_hosts(&args[1..])),
         _ => None,
     }
@@ -672,10 +702,26 @@ pub fn run_elevated_cli_helper(args: &[String]) -> Option<Result<(), String>> {
         ElevatedCliCommand::FirewallApply(entry) => apply_owned_firewall_rule(&entry),
         ElevatedCliCommand::FirewallRemove { name } => remove_owned_firewall_rule(&name),
         ElevatedCliCommand::FirewallRollback => rollback_owned_firewall_rules().map(|_| ()),
+        ElevatedCliCommand::FirewallEnableProfile { profile } => enable_firewall_profile(profile),
         ElevatedCliCommand::SyncHosts { enabled, domains } => {
             sync_hosts_sinkhole(enabled, &domains).map_err(|e| e.message)
         }
     })
+}
+
+fn parse_elevated_enable_profile(args: &[String]) -> Result<ElevatedCliCommand, String> {
+    let profile = match read_flag_value(args, "--profile")
+        .unwrap_or("all")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "domain" => FirewallProfile::Domain,
+        "private" => FirewallProfile::Private,
+        "public" => FirewallProfile::Public,
+        "all" => FirewallProfile::All,
+        other => return Err(format!("Unsupported --profile '{other}'")),
+    };
+    Ok(ElevatedCliCommand::FirewallEnableProfile { profile })
 }
 
 fn read_flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {

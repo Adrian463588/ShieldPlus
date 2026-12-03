@@ -57,6 +57,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             "quick_scan" => {
                 show_main_window(app);
                 let _ = std::thread::spawn(|| {
+                    let _ = pipe_client::start_local_session_service();
                     let _ = pipe_client::call_service(
                         &ServiceOperation::StartScan {
                             request: ScanRequest {
@@ -158,6 +159,7 @@ fn main() -> tauri::Result<()> {
             backend::apply_firewall_rule,
             backend::delete_firewall_rule,
             backend::rollback_firewall_rules,
+            backend::enable_firewall_profile,
             backend::set_dns_protection,
             backend::add_dns_rule,
             backend::remove_dns_rule,

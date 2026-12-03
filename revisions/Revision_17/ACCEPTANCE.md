@@ -1,0 +1,9 @@
+# Revision 17 — Sprint 15 Acceptance Matrix (`v0.1.0-alpha.5`)
+
+| ID | Requirement | Verification Evidence | Status |
+|---|---|---|---|
+| `E17-F01` | Mandatory release `requireAdministrator` UAC launch manifest, `RuntimeStatus.serviceElevated` telemetry & `LocalSession` user-SID pipe ACL | `shieldplus-desktop.exe` embedded manifest check (`requireAdministrator`, `Common-Controls`, `__TAURI_BUNDLE_TYPE_VAR_UNK`), `CreateProcess` `WinError=740`, `service_integration` (`sprint15_firewall_invalid_path_returns_invalid_input_and_not_unauthorized`) | **VERIFIED** |
+| `E17-F02` | Inline Smart-Cache streaming progress without `Preparing` stall, `4`-scan UI parity (`DashboardView` & `ScanView`) & tray `Quick scan` service auto-connect | `scanner_pipeline_tests` (`sprint15_smart_cache_streams_running_progress_without_preparing_stall`), `native-runtime-metrics.txt` (`DuplicateScanIdempotentMatch: True`, `ConcurrentSmartScanScannedFiles: 20`, `ConcurrentSecondScanScannedFiles: 12`), Vite/ESLint/TS green | **VERIFIED** |
+| `E17-F03` | Firewall quoted/missing program path validation (`InvalidInput` vs `Unauthorized`) & single-click safe profile enablement (`EnableFirewallProfile`) | `windows_adapters` (`sprint15_firewall_path_existence_and_access_denied_detection`), `service_integration`, `api.test.ts` (`enableFirewallProfile`), live `GetNetworkOverview` (`52 ms`) | **VERIFIED** |
+| `E17-F04` | Bounded `/api/show` probing for 17+ models, staged HTTP 400 fallback preserving `think: false`, plain-text recovery on empty tool turns & action auto-connect | `shieldplus-desktop` (`sprint15_http400_fallback_preserves_think_false_on_retry`), live Ollama `gemma4:e2b` probe (`246 ms` cold / `123 ms` warm) & Playwright UI screenshots (`ui-dashboard-1440.png`, `ui-dashboard-dark-1440.png`, `ui-scan-375.png`, `ui-firewall-1440.png`) | **VERIFIED** |
+| `E14-F05` | Production EV Authenticode code signing | No EV certificate / HSM configured | **BLOCKED** |

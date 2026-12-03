@@ -54,7 +54,8 @@ use crate::{
         execute_assistant_action,
     },
     ollama::{
-        ChatStreamParams, discover_ollama_at, probe_cloud_model_at, resolve_loopback_endpoint,
+        ChatStreamParams, discover_ollama_at, model_defaults_to_disable_thinking,
+        probe_cloud_model_at, probe_model_capabilities, resolve_loopback_endpoint,
         stream_ollama_chat_at, stream_pull_model_at,
     },
     pipe_client::{
@@ -1028,6 +1029,41 @@ pub async fn rollback_firewall_rules() -> Result<Vec<FirewallRuleEntry>, ApiErro
 }
 
 #[tauri::command]
+pub async fn enable_firewall_profile(
+    profile: FirewallProfile,
+) -> Result<NetworkOverview, ApiError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        match call_service(
+            &ServiceOperation::EnableFirewallProfile { profile },
+            STANDARD_TIMEOUT,
+        ) {
+            Ok(ServiceReply::NetworkOverview(ov)) => Ok(*ov),
+            Ok(_) => Err(api_err(
+                ApiErrorCode::Internal,
+                "Unexpected firewall profile reply.",
+            )),
+            Err(err) if err.code == ApiErrorCode::Unauthorized => {
+                let prof_arg = match profile {
+                    FirewallProfile::Domain => "domain",
+                    FirewallProfile::Private => "private",
+                    FirewallProfile::Public => "public",
+                    FirewallProfile::All => "all",
+                };
+                invoke_elevated_service(&[
+                    "--elevated-firewall-enable-profile".to_owned(),
+                    "--profile".to_owned(),
+                    prof_arg.to_owned(),
+                ])?;
+                fetch_reconciled_network_overview()
+            }
+            Err(err) => Err(err),
+        }
+    })
+    .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "Firewall profile task failed."))?
+}
+
+#[tauri::command]
 pub async fn set_dns_protection(
     enabled: bool,
     apply_hosts_sinkhole: bool,
@@ -1685,12 +1721,35 @@ pub async fn assistant_chat(
         .local_models
         .iter()
         .find(|m| m.name == chosen_model);
+    let mut model_caps = local_info
+        .map(|m| m.capabilities.clone())
+        .or_else(|| cloud_entry.map(|m| m.capabilities.clone()))
+        .unwrap_or_default();
+    if model_caps.is_empty() && !is_cloud {
+        model_caps = probe_model_capabilities(&endpoint, &chosen_model).await;
+    }
     let allow_tools = !is_cloud
-        && local_info
-            .is_some_and(|m| m.compatibility != OllamaModelCompatibility::NoToolCallingWarning);
-    let disable_thinking = local_info
-        .is_some_and(|m| m.capabilities.iter().any(|c| c == "thinking"))
-        || cloud_entry.is_some_and(|m| m.capabilities.iter().any(|c| c == "thinking"));
+        && if model_caps.is_empty() {
+            local_info
+                .is_some_and(|m| m.compatibility != OllamaModelCompatibility::NoToolCallingWarning)
+        } else {
+            model_caps.iter().any(|c| c == "tools")
+        };
+    let disable_thinking = model_defaults_to_disable_thinking(&chosen_model, &model_caps);
+
+    let emit_delta = |delta: &str| {
+        let _ = on_event.send(AssistantStreamEvent {
+            session_id: session_id.clone(),
+            token_delta: Some(delta.to_owned()),
+            done: false,
+            proposed_action: None,
+            fallback_notice: None,
+            policy_blocked_reason: None,
+            latency_ms: None,
+            used_model: Some(chosen_model.clone()),
+            used_cloud: is_cloud,
+        });
+    };
 
     let mut fallback_notice = None;
     let stream_res = stream_ollama_chat_at(
@@ -1705,28 +1764,52 @@ pub async fn assistant_chat(
             recent_turns: &request.recent_turns,
             cancel: &cancel,
         },
-        |delta| {
-            let _ = on_event.send(AssistantStreamEvent {
-                session_id: session_id.clone(),
-                token_delta: Some(delta.to_owned()),
-                done: false,
-                proposed_action: None,
-                fallback_notice: None,
-                policy_blocked_reason: None,
-                latency_ms: None,
-                used_model: Some(chosen_model.clone()),
-                used_cloud: is_cloud,
-            });
-        },
+        emit_delta,
     )
     .await;
 
     let (proposed_action, latency_ms, extra_delta) = match stream_res {
-        Ok(outcome) => {
+        Ok(mut outcome) => {
+            if outcome.full_text.trim().is_empty()
+                && outcome.proposed_action.is_none()
+                && deterministic.is_none()
+                && allow_tools
+                && let Ok(plain) = stream_ollama_chat_at(
+                    &ChatStreamParams {
+                        endpoint: &endpoint,
+                        model: &chosen_model,
+                        user_message: &request.message,
+                        language: lang,
+                        max_context_tokens: request.max_context_tokens.unwrap_or(3072),
+                        allow_tools: false,
+                        disable_thinking,
+                        recent_turns: &request.recent_turns,
+                        cancel: &cancel,
+                    },
+                    emit_delta,
+                )
+                .await
+            {
+                outcome.latency_ms = outcome.latency_ms.saturating_add(plain.latency_ms);
+                outcome.full_text = plain.full_text;
+            }
+
             let action = deterministic.or(outcome.proposed_action);
-            let fallback_text = (outcome.full_text.trim().is_empty())
-                .then(|| action.as_ref().map(|a| a.summary.clone()))
-                .flatten();
+            let fallback_text = outcome.full_text.trim().is_empty().then(|| {
+                action.as_ref().map_or_else(
+                    || match lang {
+                        AssistantLanguage::Id => {
+                            "Maaf, saya belum menerima jawaban teks dari model. Silakan coba kirim ulang pertanyaan Anda."
+                                .to_owned()
+                        }
+                        AssistantLanguage::En => {
+                            "No text reply was returned by the model. Please try rephrasing or resending your request."
+                                .to_owned()
+                        }
+                    },
+                    |a| a.summary.clone(),
+                )
+            });
             (action, Some(outcome.latency_ms), fallback_text)
         }
         Err(err) => {

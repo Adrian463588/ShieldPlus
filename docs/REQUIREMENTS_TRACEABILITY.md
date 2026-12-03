@@ -161,3 +161,7 @@ See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for deta
 | E16-F01 | S14 | Version-scoped per-user Named Pipe, auto-connect, idempotent multi-scan (up to 4) & worker unwind guard | TC-E16-F01 | VERIFIED |
 | E16-F02 | S14 | Windows Firewall wildcard/port COM fixes, native UAC `"runas"` helper, SQLite reconciliation & UI protocol/port/toggle/quick-block | TC-E16-F02 | VERIFIED |
 | E16-F03 | S14 | Ollama `/api/tags` fast discovery, `think: false` for thinking models, HTTP 400 fallback, inline model switcher & rich telemetry summaries | TC-E16-F03 | VERIFIED |
+| E17-F01 | S15 | Release `requireAdministrator` UAC launch manifest, `RuntimeStatus.serviceElevated` telemetry & `LocalSession` explicit user-SID pipe ACL | TC-E17-F01 | VERIFIED |
+| E17-F02 | S15 | Inline Smart-Cache streaming progress in `run_scan_pipeline`, `4`-job UI concurrency parity & tray `Quick scan` service auto-connect | TC-E17-F02 | VERIFIED |
+| E17-F03 | S15 | Firewall quoted/invalid app path validation (`InvalidInput` vs `Unauthorized`) & single-click safe profile enablement | TC-E17-F03 | VERIFIED |
+| E17-F04 | S15 | Fast capability probing for 17+ Ollama models, staged HTTP 400 fallback preserving `think: false`, plain-text recovery on empty tool turns & action auto-connect | TC-E17-F04 | VERIFIED |

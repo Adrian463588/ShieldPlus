@@ -40,6 +40,7 @@ pub fn authorize_operation(
         ServiceOperation::ApplyFirewallRule { .. }
         | ServiceOperation::DeleteFirewallRule { .. }
         | ServiceOperation::RollbackFirewallRules
+        | ServiceOperation::EnableFirewallProfile { .. }
             if !caller.is_admin =>
         {
             Err(unauthorized(

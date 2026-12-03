@@ -1,0 +1,18 @@
+ProductVersion: 0.1.0-alpha.5
+HostOS: Windows 11 x64
+RequireAdministratorManifestEmbedded: True
+DirectNonElevatedLaunchWinError740: True
+ServiceVersion: 0.1.0-alpha.5
+ServiceElevatedInTestShell: False
+LatencyGetRuntimeStatusMs: 53
+LatencyGetNetworkOverviewMs: 52
+FirewallProfilesCount: 3
+ActiveConnectionsCount: 128
+DnsBlockedDomainsCount: 16
+DuplicateScanIdempotentMatch: True
+ConcurrentSmartScanScannedFiles: 20
+ConcurrentSecondScanScannedFiles: 12
+OllamaModel: gemma4:e2b
+OllamaThinkFalseColdLatencyMs: 246
+OllamaThinkFalseWarmLatencyMs: 123
+OllamaReplyPreview: OK

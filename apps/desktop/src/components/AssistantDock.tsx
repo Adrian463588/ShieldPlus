@@ -351,7 +351,12 @@ export function AssistantDock({
               messages.map((m) => (
                 <div key={m.id} className={`assistant-msg ${m.role}`}>
                   <div className="assistant-msg-bubble">
-                    {m.text || (m.role === 'assistant' && streaming ? '...' : '')}
+                    {m.text ||
+                      (m.role === 'assistant' && streaming
+                        ? language === 'id'
+                          ? 'Menyiapkan respons AI lokal...'
+                          : 'Preparing local AI response...'
+                        : '')}
                   </div>
                   {m.fallbackNotice ? (
                     <div className="inline-alert info">{m.fallbackNotice}</div>

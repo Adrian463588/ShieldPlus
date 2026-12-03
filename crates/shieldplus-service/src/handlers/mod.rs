@@ -71,6 +71,7 @@ pub fn dispatch_operation(
         | ServiceOperation::ApplyFirewallRule { .. }
         | ServiceOperation::DeleteFirewallRule { .. }
         | ServiceOperation::RollbackFirewallRules
+        | ServiceOperation::EnableFirewallProfile { .. }
         | ServiceOperation::SetDnsProtection { .. }
         | ServiceOperation::AddDnsRule { .. }
         | ServiceOperation::RemoveDnsRule { .. }

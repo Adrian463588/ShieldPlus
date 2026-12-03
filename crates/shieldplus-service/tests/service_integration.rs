@@ -815,3 +815,76 @@ fn sprint14_versioned_pipe_and_idempotent_multi_scan_never_block_user() {
     let _ = wait_for_scan_report(&pipe, &job_b.job_id);
     host.shutdown();
 }
+
+#[test]
+fn sprint15_firewall_invalid_path_returns_invalid_input_and_not_unauthorized() {
+    use shieldplus_service::handlers::dispatch_operation;
+
+    let data_dir = TempDir::new().expect("data dir");
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    let ServiceReply::RuntimeStatus(status) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetRuntimeStatus,
+    )
+    .expect("runtime status") else {
+        panic!("expected RuntimeStatus");
+    };
+    assert_eq!(
+        status.service_elevated,
+        shieldplus_windows::pipe::is_current_process_admin()
+    );
+
+    let admin_caller = CallerIdentity {
+        pid: std::process::id(),
+        sid: host.ctx.config.service_user_sid.clone(),
+        is_admin: true,
+        is_same_user: true,
+    };
+    let std_caller = CallerIdentity {
+        pid: std::process::id(),
+        sid: host.ctx.config.service_user_sid.clone(),
+        is_admin: false,
+        is_same_user: true,
+    };
+
+    let err = dispatch_operation(
+        &host.ctx,
+        &admin_caller,
+        ServiceOperation::ApplyFirewallRule {
+            draft: FirewallRuleDraft {
+                id: None,
+                name: "Bad Path Rule".to_owned(),
+                application_path: "not-a-valid-path.exe".to_owned(),
+                direction: FirewallDirection::Outbound,
+                action: FirewallAction::Block,
+                profile: FirewallProfile::All,
+                protocol: "TCP".to_owned(),
+                port: Some("443".to_owned()),
+                enabled: true,
+                expected_revision: None,
+            },
+        },
+    )
+    .expect_err("non-absolute firewall path must fail validation");
+    assert_eq!(
+        err.code,
+        ApiErrorCode::InvalidInput,
+        "invalid firewall program path must return InvalidInput instead of triggering UAC fallback, got {err:?}"
+    );
+
+    let profile_err = authorize_operation(
+        &ServiceOperation::EnableFirewallProfile {
+            profile: FirewallProfile::Public,
+        },
+        &std_caller,
+        &host.ctx.config.service_user_sid,
+        ServiceRuntimeMode::LocalSession,
+    )
+    .expect_err("non-admin EnableFirewallProfile must require admin");
+    assert_eq!(profile_err.code, ApiErrorCode::Unauthorized);
+    host.shutdown();
+}

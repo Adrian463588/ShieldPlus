@@ -347,7 +347,7 @@ export function ScanView({
               <button
                 type="button"
                 className="btn"
-                disabled={!connected || activeScans.length >= 3}
+                disabled={!connected || activeScans.length >= 4}
                 onClick={handleLaunchQuick}
               >
                 {idLang ? 'Mulai pindai' : 'Start scan'}
@@ -395,7 +395,7 @@ export function ScanView({
               <button
                 type="button"
                 className="btn"
-                disabled={!connected || activeScans.length >= 3 || (drives.length > 0 && selectedDrives.length === 0)}
+                disabled={!connected || activeScans.length >= 4 || (drives.length > 0 && selectedDrives.length === 0)}
                 onClick={handleLaunchFull}
               >
                 {idLang ? 'Mulai pindai' : 'Start scan'}
@@ -458,7 +458,7 @@ export function ScanView({
                   <button
                     type="submit"
                     className="btn btn-compact btn-primary"
-                    disabled={!connected || activeScans.length >= 3}
+                    disabled={!connected || activeScans.length >= 4}
                   >
                     {idLang ? 'Mulai' : 'Start scan'}
                   </button>
@@ -493,8 +493,8 @@ export function ScanView({
             {activeScans.length === 0 ? (
               <p className="muted-note">
                 {idLang
-                  ? 'Belum ada pemindaian berjalan. Pilih mode di atas untuk memulai, dan Anda bisa menjalankan hingga 3 pemindaian bersamaan.'
-                  : 'No active scans running. Launch Quick, Full, or Custom scan above — up to 3 independent scans can run concurrently.'}
+                  ? 'Belum ada pemindaian berjalan. Pilih mode di atas untuk memulai, dan Anda bisa menjalankan hingga 4 pemindaian bersamaan.'
+                  : 'No active scans running. Launch Quick, Full, or Custom scan above — up to 4 independent scans can run concurrently.'}
               </p>
             ) : null}
 

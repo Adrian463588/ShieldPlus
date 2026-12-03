@@ -357,10 +357,11 @@ export function App() {
   const pageTitle = language === 'id' ? activeNavItem.labelId : activeNavItem.label;
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  const elevSuffix = runtimeStatus?.serviceElevated ? ' · Administrator' : '';
   const footerRight = !isDesktopRuntime
     ? (language === 'id' ? 'Pratinjau peramban' : 'Browser preview')
     : connected
-      ? (language === 'id' ? 'Layanan lokal terhubung' : 'Protection service connected')
+      ? `${language === 'id' ? 'Layanan lokal terhubung' : 'Protection service connected'}${elevSuffix}`
       : (language === 'id' ? 'Layanan belum terhubung' : 'Service not connected');
 
   return (

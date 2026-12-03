@@ -182,8 +182,16 @@ pub fn bind_pipe_instance(
         // SYSTEM, Builtin Admins, LocalService: Full Control; Authenticated Users: Read/Write only.
         "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;LS)(A;;GRGW;;;AU)".to_owned()
     } else {
-        // Current owner & SYSTEM only (local user session / isolated tests).
-        "D:(A;;GA;;;SY)(A;;GA;;;OW)".to_owned()
+        // Current user SID, Builtin Admins, Owner, and SYSTEM (covers both elevated split tokens and same-user callers).
+        let mut base = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;OW)".to_owned();
+        if let Ok(sid) = current_process_user_sid()
+            && sid.starts_with("S-1-")
+            && !sid.chars().any(|c| matches!(c, '(' | ')' | ';' | '\0'))
+        {
+            use std::fmt::Write;
+            let _ = write!(base, "(A;;GA;;;{sid})");
+        }
+        base
     };
     for sid in current_process_restricted_service_sids() {
         use std::fmt::Write;
