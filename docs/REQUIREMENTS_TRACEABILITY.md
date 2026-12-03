@@ -152,3 +152,9 @@ See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for deta
 | E14-F04 | S12 | RTX 2060 latency + concurrent scan benchmarks | TC-E14-F04 | VERIFIED |
 | E14-F05 | S12 | Signed NSIS/MSI + clean VM install/upgrade | TC-E14-F05 | BLOCKED |
 | E14-F06 | S12 | SPDX SBOM, SHA-256 & Revision 14 evidence | TC-E14-F06 | VERIFIED |
+| E15-F01 | S13 | Streaming `Preparing`/`Running` scan pipeline, ETA & ClamAV discovery (`BUG-001`, `BUG-002`) | TC-E15-F01 | VERIFIED |
+| E15-F02 | S13 | Bounded concurrent scans (up to 3), independent Pause/Cancel, drive/file/folder pickers & post-quarantine history (`BUG-003`, `BUG-004`) | TC-E15-F02 | VERIFIED |
+| E15-F03 | S13 | 5-channel Update Center (WinHTTP OS TLS GitHub Releases + FreshClam + SHA-256 installer verify + offline ZIP) (`BUG-005`, `BUG-006`) | TC-E15-F03 | VERIFIED |
+| E15-F04 | S13 | Actionable Cleanup workflow (`Analyze -> Categories -> Clean -> Dialog Confirm -> Results`) (`BUG-007`) | TC-E15-F04 | VERIFIED |
+| E15-F05 | S13 | Clean Crayon v2 visual polish, Light/Dark, EN/ID & Playwright responsive QA (`BUG-008`) | TC-E15-F05 | VERIFIED |
+| E15-F06 | S13 | Native E2E suite, Revision 15 evidence, CI/PR green & `v0.1.0-alpha.3` release (`BUG-009`, `BUG-010`) | TC-E15-F06 | VERIFIED |

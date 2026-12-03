@@ -2,9 +2,9 @@ use rusqlite::Connection;
 use shieldplus_contracts::{
     ipc::SettingsPatch,
     scan::{
-        EngineOutcome, ExclusionEntry, ExclusionKind, QuarantineItem, QuarantineState, ScanEngine,
-        ScanFinding, ScanJobStatus, ScanMode, ScanReport, ScanVerdict, UpdateChannel,
-        UpdateGeneration,
+        ChannelCheckState, EngineOutcome, ExclusionEntry, ExclusionKind, QuarantineItem,
+        QuarantineState, ScanEngine, ScanFinding, ScanJobStatus, ScanMode, ScanReport, ScanVerdict,
+        UpdateChannel, UpdateChannelStatus, UpdateGeneration,
     },
 };
 use shieldplus_storage::{SmartCacheRecord, Storage, StorageError};
@@ -39,8 +39,8 @@ fn migrates_legacy_v1_database_without_losing_prior_scan_reports() {
         .expect("seed v1");
     }
 
-    let store = Storage::open(&db_path).expect("migrate v1 to v3");
-    assert_eq!(store.schema_version().expect("schema version"), 3);
+    let store = Storage::open(&db_path).expect("migrate v1 to v4");
+    assert_eq!(store.schema_version().expect("schema version"), 4);
     let loaded = store
         .latest_scan_report()
         .expect("read migrated report")
@@ -65,8 +65,11 @@ fn quarantine_journal_smart_cache_exclusions_and_settings_concurrency_work() {
         yara_generation: Some("1".to_owned()),
         targets: vec![r"C:\fixture".to_owned()],
         scanned_files: 5,
+        files_analyzed: 5,
         skipped_files: 0,
         detected_files: 1,
+        quarantined_files: 0,
+        failed_quarantines: 0,
         error_files: 0,
         cached_files: 0,
         started_at_unix_seconds: 1_764_000_000,
@@ -296,4 +299,70 @@ fn integrity_baselines_canary_state_and_correlated_threats_persist_cleanly() {
         .remove_integrity_baseline("base-1")
         .expect("remove baseline");
     assert_eq!(store.list_integrity_baselines().expect("empty").len(), 0);
+}
+
+#[test]
+fn sprint13_v4_update_channel_state_and_extended_scan_report_persist() {
+    let store = Storage::open_in_memory().expect("open memory store");
+    assert_eq!(store.schema_version().expect("schema version"), 4);
+
+    let channel_status = UpdateChannelStatus {
+        channel: UpdateChannel::ClamAvEngine,
+        display_name: "ClamAV engine".to_owned(),
+        installed_version: Some("1.5.2".to_owned()),
+        latest_version: Some("1.5.3".to_owned()),
+        last_checked_unix_seconds: Some(1_764_001_000),
+        last_installed_unix_seconds: Some(1_763_900_000),
+        state: ChannelCheckState::UpdateAvailable,
+        source: "clamav-github".to_owned(),
+        verification_status: "verified".to_owned(),
+        available_size_bytes: Some(25_000_000),
+        release_notes: Some("Security release".to_owned()),
+        download_url: Some("https://github.com/Cisco-Talos/clamav/releases".to_owned()),
+        expected_sha256: Some("0123456789abcdef".to_owned()),
+        error_message: None,
+        rollback_available: false,
+    };
+    store
+        .upsert_channel_state(&channel_status)
+        .expect("upsert channel state");
+    let listed = store.list_channel_states().expect("list channel states");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].channel, UpdateChannel::ClamAvEngine);
+    assert_eq!(listed[0].state, ChannelCheckState::UpdateAvailable);
+    assert_eq!(listed[0].installed_version.as_deref(), Some("1.5.2"));
+    assert_eq!(listed[0].latest_version.as_deref(), Some("1.5.3"));
+
+    let report = ScanReport {
+        job_id: "job-s13".to_owned(),
+        mode: ScanMode::Quick,
+        status: ScanJobStatus::Completed,
+        verdict: ScanVerdict::Detected,
+        clamav: EngineOutcome::Detected,
+        yara_x: EngineOutcome::Clean,
+        engine_version: Some("1.5.2".to_owned()),
+        signature_version: Some(28_096),
+        signature_built_at_unix_seconds: Some(1_764_000_000),
+        yara_generation: Some("1".to_owned()),
+        targets: vec![r"C:\fixture".to_owned()],
+        scanned_files: 12,
+        files_analyzed: 10,
+        skipped_files: 0,
+        detected_files: 2,
+        quarantined_files: 1,
+        failed_quarantines: 1,
+        error_files: 0,
+        cached_files: 2,
+        started_at_unix_seconds: 1_764_000_000,
+        ended_at_unix_seconds: 1_764_000_010,
+        findings: Vec::new(),
+        issues: Vec::new(),
+    };
+    store
+        .save_scan_report(&report, 1_764_000_010)
+        .expect("save report");
+    let latest = store.latest_scan_report().expect("latest").expect("some");
+    assert_eq!(latest.files_analyzed, 10);
+    assert_eq!(latest.quarantined_files, 1);
+    assert_eq!(latest.failed_quarantines, 1);
 }

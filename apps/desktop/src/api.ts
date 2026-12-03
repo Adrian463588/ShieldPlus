@@ -5,14 +5,55 @@ export type EngineStatusState = 'available' | 'stale' | 'unavailable' | 'error' 
 export type EngineOutcome = 'clean' | 'detected' | 'partial' | 'stale' | 'unavailable' | 'error';
 export type ScanVerdict = 'clean' | 'detected' | 'unknown';
 export type ScanMode = 'quick' | 'full' | 'custom' | 'smart' | 'removable' | 'scheduled' | 'realtime';
-export type ScanJobStatus = 'queued' | 'running' | 'paused' | 'completed' | 'partial' | 'cancelled' | 'failed';
+export type ScanJobStatus =
+  | 'queued'
+  | 'preparing'
+  | 'running'
+  | 'pausing'
+  | 'paused'
+  | 'resuming'
+  | 'cancelling'
+  | 'completed'
+  | 'partial'
+  | 'cancelled'
+  | 'failed';
 export type ServiceConnectionState = 'scmRunning' | 'localSession' | 'stopped' | 'paused' | 'pending' | 'notInstalled' | 'disconnected' | 'unknown';
 export type ResourceProfile = 'balanced' | 'performance' | 'battery' | 'gaming';
 export type UsbPolicy = 'ask' | 'autoScan' | 'manual';
 export type QuarantineState = 'pending' | 'isolated' | 'restored' | 'deleted' | 'failed';
 export type RestoreConflictPolicy = 'failIfExists' | 'renameWithSuffix';
 export type ExclusionKind = 'path' | 'folderTree' | 'sha256';
-export type UpdateChannel = 'clamAv' | 'yaraRules' | 'threatFeed' | 'vulnerabilityFeed' | 'application';
+export type UpdateChannel =
+  | 'clamAv'
+  | 'clamAvEngine'
+  | 'yaraRules'
+  | 'threatFeed'
+  | 'vulnerabilityFeed'
+  | 'application';
+
+export type ChannelCheckState =
+  | 'neverChecked'
+  | 'checking'
+  | 'upToDate'
+  | 'updateAvailable'
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'reloading'
+  | 'restartRequired'
+  | 'updateCompleted'
+  | 'checkFailed'
+  | 'updateFailed'
+  | 'offline'
+  | 'unavailable';
+
+export type ScanDriveInfo = {
+  rootPath: string;
+  label: string;
+  driveType: string;
+  totalBytes: number;
+  freeBytes: number;
+};
 
 export type CapabilityStatus = {
   state: CapabilityState;
@@ -48,14 +89,22 @@ export type ScanRequest = {
 export type ScanProgress = {
   jobId: string;
   status: ScanJobStatus;
+  statusDetail?: string | null;
   mode?: ScanMode;
   currentPath: string | null;
   scannedFiles: number;
+  filesDiscovered?: number;
+  filesAnalyzed?: number;
   skippedFiles: number;
   detectedFiles: number;
+  quarantinedFiles?: number;
+  failedQuarantines?: number;
   errorFiles: number;
   cachedFiles?: number;
   totalFiles?: number | null;
+  startedAtUnixSeconds?: number;
+  targets?: string[];
+  engineLabel?: string | null;
 };
 
 export type ScanFinding = {
@@ -84,8 +133,11 @@ export type ScanReport = {
   yaraGeneration?: string | null;
   targets: string[];
   scannedFiles: number;
+  filesAnalyzed?: number;
   skippedFiles: number;
   detectedFiles: number;
+  quarantinedFiles?: number;
+  failedQuarantines?: number;
   errorFiles: number;
   cachedFiles?: number;
   startedAtUnixSeconds?: number;
@@ -155,7 +207,37 @@ export type UpdateJobSummary = {
   timestampUnixSeconds: number;
 };
 
+export type UpdateChannelStatus = {
+  channel: UpdateChannel;
+  displayName: string;
+  installedVersion: string | null;
+  latestVersion: string | null;
+  lastCheckedUnixSeconds: number | null;
+  lastInstalledUnixSeconds: number | null;
+  state: ChannelCheckState;
+  source: string;
+  verificationStatus: string;
+  availableSizeBytes: number | null;
+  releaseNotes: string | null;
+  downloadUrl: string | null;
+  expectedSha256: string | null;
+  errorMessage: string | null;
+  rollbackAvailable: boolean;
+};
+
+export type AppUpdateLaunchInfo = {
+  installerPath: string;
+  version: string;
+  sha256: string;
+  note: string;
+  launched: boolean;
+};
+
 export type UpdateStatusOverview = {
+  channels?: UpdateChannelStatus[];
+  overallState?: ChannelCheckState;
+  lastCheckedUnixSeconds?: number | null;
+  appVersion?: string;
   generations: UpdateGeneration[];
   recentJobs: UpdateJobSummary[];
   freshclamAvailable: boolean;
@@ -418,6 +500,12 @@ export type CleanupOutcome = {
   deletedFiles: number;
   freedBytes: number;
   skippedFiles: number;
+  analyzedFiles?: number;
+  eligibleFiles?: number;
+  lockedFiles?: number;
+  failedFiles?: number;
+  durationMs?: number;
+  recycleBinFreedBytes?: number;
   errors: string[];
 };
 
@@ -787,6 +875,22 @@ export async function getActiveScan(): Promise<ScanProgress | null> {
   return invoke<ScanProgress | null>('get_active_scan');
 }
 
+export async function getActiveScans(): Promise<ScanProgress[]> {
+  return invoke<ScanProgress[]>('get_active_scans');
+}
+
+export async function listScanDrives(): Promise<ScanDriveInfo[]> {
+  return invoke<ScanDriveInfo[]>('list_scan_drives');
+}
+
+export async function pickScanTargets(targetKind: 'files' | 'folder'): Promise<string[]> {
+  return invoke<string[]>('pick_scan_targets', { targetKind });
+}
+
+export async function pickOfflineBundle(): Promise<string | null> {
+  return invoke<string | null>('pick_offline_bundle');
+}
+
 export async function getScanHistory(page: number): Promise<ScanHistoryPage> {
   return invoke<ScanHistoryPage>('get_scan_history', { page });
 }
@@ -797,6 +901,14 @@ export async function getScanReport(jobId: string): Promise<ScanReport | null> {
 
 export async function exportScanReport(jobId: string, redactPaths: boolean): Promise<string> {
   return invoke<string>('export_scan_report', { jobId, redactPaths });
+}
+
+export async function startScanJob(
+  request: ScanRequest,
+  onProgress: (progress: ScanProgress) => void,
+): Promise<ScanProgress> {
+  const channel = new Channel<ScanProgress>(onProgress);
+  return invoke<ScanProgress>('start_scan_job', { request, onProgress: channel });
 }
 
 export async function startScan(
@@ -839,7 +951,11 @@ export const removeExclusion = (id: string, expectedRevision: number) =>
   invoke<ExclusionEntry[]>('remove_exclusion', { id, expectedRevision });
 
 export const getUpdateStatus = () => invoke<UpdateStatusOverview>('get_update_status');
+export const checkUpdates = () => invoke<UpdateStatusOverview>('check_updates');
+export const runAllUpdates = () => invoke<UpdateStatusOverview>('run_all_updates');
 export const runFreshClamUpdate = () => invoke<UpdateStatusOverview>('run_freshclam_update');
+export const installAppUpdate = (version: string, confirmed: boolean) =>
+  invoke<AppUpdateLaunchInfo>('install_app_update', { version, confirmed });
 export const importOfflineBundle = (bundlePath: string) =>
   invoke<UpdateStatusOverview>('import_offline_bundle', { bundlePath });
 export const rollbackEngineGeneration = (channel: UpdateChannel) =>

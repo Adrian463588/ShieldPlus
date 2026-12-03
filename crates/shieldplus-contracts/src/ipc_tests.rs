@@ -193,3 +193,69 @@ fn sprint10_and_11_ipc_operations_round_trip_and_preserve_legacy_utilities_json(
     assert_ne!(RepoAdoptionDecision::New, RepoAdoptionDecision::Defer);
     let _pe_type = std::any::type_name::<StaticPeInspection>();
 }
+
+#[test]
+fn sprint13_scan_update_and_cleanup_contracts_round_trip() {
+    use crate::scan::{ChannelCheckState, ScanDriveInfo, UpdateChannel, UpdateChannelStatus};
+    use crate::utilities::CleanupOutcome;
+
+    let ops = [
+        ServiceOperation::GetActiveScans,
+        ServiceOperation::ListScanDrives,
+        ServiceOperation::CheckUpdates,
+        ServiceOperation::InstallAppUpdate {
+            version: "0.1.0-alpha.3".to_owned(),
+            confirmed: true,
+        },
+    ];
+    for (idx, op) in ops.into_iter().enumerate() {
+        let req = PipeRequest {
+            protocol_version: IPC_PROTOCOL_VERSION,
+            request_id: format!("s13-{idx}"),
+            operation: op,
+        };
+        let framed = encode_pipe_frame(&req).expect("encode sprint13 frame");
+        let decoded = decode_pipe_request(&framed[4..]).expect("decode sprint13 frame");
+        assert_eq!(decoded.request_id, format!("s13-{idx}"));
+    }
+
+    let drive = ScanDriveInfo {
+        root_path: r"D:\".to_owned(),
+        label: "Data".to_owned(),
+        drive_kind: "fixed".to_owned(),
+        total_bytes: 1000,
+        free_bytes: 400,
+    };
+    assert_eq!(drive.drive_kind, "fixed");
+
+    let channel_status = UpdateChannelStatus {
+        channel: UpdateChannel::ClamAvEngine,
+        display_name: "ClamAV engine".to_owned(),
+        installed_version: Some("1.5.3".to_owned()),
+        latest_version: Some("1.5.3".to_owned()),
+        last_checked_unix_seconds: Some(1_764_600_000),
+        last_installed_unix_seconds: None,
+        state: ChannelCheckState::UpToDate,
+        source: "Installed binary".to_owned(),
+        verification_status: "Installed version verified".to_owned(),
+        available_size_bytes: None,
+        release_notes: None,
+        download_url: None,
+        expected_sha256: None,
+        error_message: None,
+        rollback_available: false,
+    };
+    assert_eq!(channel_status.state, ChannelCheckState::UpToDate);
+    assert_ne!(ScanJobStatus::Preparing, ScanJobStatus::Queued);
+    assert_ne!(ScanJobStatus::Cancelling, ScanJobStatus::Cancelled);
+
+    let legacy_outcome: CleanupOutcome = serde_json::from_value(serde_json::json!({
+        "previewId": "prev-1",
+        "deletedFiles": 2,
+        "freedBytes": 1024,
+        "skippedFiles": 1,
+        "errors": []
+    }))
+    .expect("legacy cleanup outcome deserializes");
+    assert_eq!(legacy_outcome.locked_files, 0);
+}

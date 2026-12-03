@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import {
+  getActiveScans,
   getLastScan,
   getRuntimeStatus,
+  getScanReport,
   listNotifications,
   ollamaDiscover,
   readableApiError,
   startLocalSession,
-  startScan,
+  startScanJob,
   takePendingScanTarget,
   type NotificationItem,
   type RuntimeStatus,
@@ -62,8 +64,8 @@ export function App() {
   const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus | null>(null);
   const [lastScan, setLastScan] = useState<ScanReport | null>(null);
   const [activeReport, setActiveReport] = useState<ScanReport | null>(null);
-  const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
-  const [scanPending, setScanPending] = useState(false);
+  const [activeScans, setActiveScans] = useState<ScanProgress[]>([]);
+  const [scanHistoryRev, setScanHistoryRev] = useState(0);
   const [startingService, setStartingService] = useState(false);
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
@@ -121,11 +123,13 @@ export function App() {
         status.serviceConnection === 'scmRunning' ||
         status.serviceConnection === 'localSession'
       ) {
-        const [last, ntfs] = await Promise.all([
+        const [last, activeList, ntfs] = await Promise.all([
           getLastScan().catch(() => null),
+          getActiveScans().catch(() => []),
           listNotifications().catch(() => []),
         ]);
         setLastScan(last);
+        setActiveScans(activeList);
         setNotifications(ntfs);
       }
     } catch (reason) {
@@ -170,6 +174,7 @@ export function App() {
           status.serviceConnection === 'localSession'
         ) {
           void getLastScan().then((last) => { if (!cancelled) setLastScan(last); }).catch(() => {});
+          void getActiveScans().then((list) => { if (!cancelled) setActiveScans(list); }).catch(() => {});
           void listNotifications().then((ntfs) => { if (!cancelled) setNotifications(ntfs); }).catch(() => {});
         }
       })
@@ -182,7 +187,8 @@ export function App() {
         navigate('scan', 'run');
       }
     });
-    let unlisten: (() => void) | undefined;
+    let unlistenNav: (() => void) | undefined;
+    let unlistenScanDone: (() => void) | undefined;
     void import('@tauri-apps/api/event').then(({ listen }) => {
       void listen<string>('shieldplus://navigate', (event) => {
         const target = event.payload.replace(/^\//, '');
@@ -190,14 +196,62 @@ export function App() {
         else navigate('dashboard');
       }).then((fn) => {
         if (cancelled) fn();
-        else unlisten = fn;
+        else unlistenNav = fn;
+      });
+      void listen<string>('shieldplus://scan-finished', (event) => {
+        if (cancelled) return;
+        const jobId = event.payload;
+        setActiveScans((prev) => prev.filter((item) => item.jobId !== jobId));
+        setScanHistoryRev((r) => r + 1);
+        void getScanReport(jobId)
+          .then((rep) => {
+            if (cancelled || !rep) return;
+            setActiveReport(rep);
+            setLastScan(rep);
+          })
+          .catch(() => {});
+        void refreshBackend();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenScanDone = fn;
       });
     });
     return () => {
       cancelled = true;
-      if (unlisten) unlisten();
+      if (unlistenNav) unlistenNav();
+      if (unlistenScanDone) unlistenScanDone();
     };
-  }, [isDesktopRuntime, navigate]);
+  }, [isDesktopRuntime, navigate, refreshBackend]);
+
+  useEffect(() => {
+    if (!isDesktopRuntime || !connected || activeScans.length === 0) return;
+    const timer = window.setInterval(() => {
+      void getActiveScans()
+        .then((list) => {
+          setActiveScans((prev) => {
+            if (prev.length > list.length) {
+              const activeIds = new Set(list.map((p) => p.jobId));
+              for (const old of prev) {
+                if (!activeIds.has(old.jobId)) {
+                  setScanHistoryRev((r) => r + 1);
+                  void getScanReport(old.jobId)
+                    .then((rep) => {
+                      if (rep) {
+                        setActiveReport(rep);
+                        setLastScan(rep);
+                      }
+                    })
+                    .catch(() => {});
+                }
+              }
+            }
+            return list;
+          });
+        })
+        .catch(() => {});
+    }, 450);
+    return () => window.clearInterval(timer);
+  }, [isDesktopRuntime, connected, activeScans.length]);
 
   const handleStartLocalService = async () => {
     setStartingService(true);
@@ -213,32 +267,32 @@ export function App() {
     }
   };
 
+  const upsertProgress = useCallback((progress: ScanProgress) => {
+    const isTerminal =
+      progress.status === 'completed' ||
+      progress.status === 'partial' ||
+      progress.status === 'cancelled' ||
+      progress.status === 'failed';
+    setActiveScans((prev) => {
+      if (isTerminal) {
+        return prev.filter((item) => item.jobId !== progress.jobId);
+      }
+      const idx = prev.findIndex((item) => item.jobId === progress.jobId);
+      if (idx === -1) return [progress, ...prev];
+      const next = [...prev];
+      next[idx] = progress;
+      return next;
+    });
+  }, []);
+
   const handleRunScan = async (mode: ScanMode, targets: string[], useSmartCache: boolean) => {
-    setScanPending(true);
     setGlobalError(null);
-    setActiveReport(null);
-    setScanProgress(null);
     navigate('scan', 'run');
     try {
-      const report = await startScan({ mode, targets, useSmartCache }, setScanProgress);
-      setActiveReport(report);
-      setLastScan(report);
-      setScanProgress({
-        jobId: report.jobId,
-        status: report.status,
-        mode: report.mode,
-        currentPath: null,
-        scannedFiles: report.scannedFiles,
-        skippedFiles: report.skippedFiles,
-        detectedFiles: report.detectedFiles,
-        errorFiles: report.errorFiles,
-        cachedFiles: report.cachedFiles,
-      });
-      await refreshBackend();
+      const initial = await startScanJob({ mode, targets, useSmartCache }, upsertProgress);
+      upsertProgress(initial);
     } catch (reason) {
-      setGlobalError(readableApiError(reason, 'Scan failed to complete.'));
-    } finally {
-      setScanPending(false);
+      setGlobalError(readableApiError(reason, 'Unable to start scan job.'));
     }
   };
 
@@ -308,7 +362,7 @@ export function App() {
               connected={connected}
               isDesktopRuntime={isDesktopRuntime}
               startingService={startingService}
-              scanPending={scanPending}
+              activeScanCount={activeScans.length}
               language={language}
               onStartService={() => void handleStartLocalService()}
               onLaunchScan={(m) => void handleRunScan(m, [], false)}
@@ -332,11 +386,14 @@ export function App() {
               activeTab={route.tab}
               onTabChange={(t) => navigate('scan', t)}
               initialCustomTarget={pendingTarget}
-              scanPending={scanPending}
-              scanProgress={scanProgress}
+              activeScans={activeScans}
               activeReport={activeReport}
               lastSavedScan={lastScan}
+              scanHistoryRevision={scanHistoryRev}
+              language={language}
+              onSelectReport={(rep) => setActiveReport(rep)}
               onRunScan={(m, targets, smart) => void handleRunScan(m, targets, smart)}
+              onRefreshScans={() => void refreshBackend()}
             />
           ) : null}
 
@@ -360,6 +417,7 @@ export function App() {
             <UtilitiesView
               connected={connected}
               activeTab={route.tab}
+              language={language}
               onTabChange={(t) => navigate('utilities', t)}
             />
           ) : null}

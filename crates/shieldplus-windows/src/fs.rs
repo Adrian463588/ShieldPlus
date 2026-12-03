@@ -5,11 +5,14 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use shieldplus_contracts::{protection::RemovableDevice, utilities::ShredMediaKind};
+use shieldplus_contracts::{
+    protection::RemovableDevice, scan::ScanDriveInfo, utilities::ShredMediaKind,
+};
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, ERROR_IO_PENDING, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+            CloseHandle, ERROR_CANCELLED, ERROR_IO_PENDING, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+            WAIT_OBJECT_0,
         },
         Storage::FileSystem::{
             BY_HANDLE_FILE_INFORMATION, CreateFileW, DELETE, FILE_ACTION_ADDED,
@@ -27,12 +30,21 @@ use windows::{
             SetFileInformationByHandle,
         },
         System::{
+            Com::{
+                CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+                CoInitializeEx, CoTaskMemFree, CoUninitialize,
+            },
             IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED},
             Ioctl::{
                 DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
                 PropertyStandardQuery, STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty,
             },
             Threading::{CreateEventW, WaitForSingleObject},
+        },
+        UI::Shell::{
+            Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
+            FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+            FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH,
         },
     },
     core::PCWSTR,
@@ -345,6 +357,130 @@ pub fn query_disk_space(path: &Path) -> Option<(u64, u64)> {
         )
     };
     res.ok().map(|()| (total_bytes, free_available))
+}
+
+/// Enumerates accessible fixed and removable drive roots with labels and capacity (`E15-F02`).
+#[must_use]
+pub fn list_scan_drives() -> Vec<ScanDriveInfo> {
+    let mut drives = Vec::new();
+    for root in enumerate_fixed_drives() {
+        let root_str = root.to_string_lossy().into_owned();
+        let wide = wide_null(&root_str);
+        let (raw_label, _) = query_volume_label_and_serial(&wide);
+        let (total_bytes, free_bytes) = query_disk_space(&root).unwrap_or((0, 0));
+        let letter = root_str.trim_end_matches(['\\', ':']);
+        let label = if raw_label.is_empty() {
+            format!("Local Disk ({letter}:)")
+        } else {
+            format!("{raw_label} ({letter}:)")
+        };
+        drives.push(ScanDriveInfo {
+            root_path: root_str,
+            label,
+            drive_kind: "fixed".to_owned(),
+            total_bytes,
+            free_bytes,
+        });
+    }
+    for dev in enumerate_removable_volumes() {
+        let mount = PathBuf::from(&dev.mount_point);
+        let (total_bytes, free_bytes) = query_disk_space(&mount).unwrap_or((0, 0));
+        drives.push(ScanDriveInfo {
+            root_path: dev.mount_point.clone(),
+            label: format!("{} ({})", dev.label, dev.mount_point.trim_end_matches('\\')),
+            drive_kind: "removable".to_owned(),
+            total_bytes,
+            free_bytes,
+        });
+    }
+    drives
+}
+
+/// Opens a native Windows file or folder chooser via `IFileOpenDialog` (`E15-F02`).
+///
+/// # Errors
+/// Returns an `io::Error` if COM initialization or dialog creation fails; cancellation returns `Ok(Vec::new())`.
+pub fn pick_native_targets(
+    pick_folders: bool,
+    allow_multi: bool,
+    zip_filter_only: bool,
+) -> io::Result<Vec<String>> {
+    struct ComScope(bool);
+    impl Drop for ComScope {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY: Paired with successful `CoInitializeEx` on this thread.
+                #[allow(unsafe_code)]
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
+
+    // SAFETY: STA COM initialized cleanly for modal Shell common item dialog.
+    #[allow(unsafe_code)]
+    let com_hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let _com_scope = ComScope(com_hr.is_ok());
+
+    // SAFETY: Standard in-proc Windows shell dialog CLSID (`FileOpenDialog`).
+    #[allow(unsafe_code)]
+    let dialog: IFileOpenDialog = unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL) }
+        .map_err(|e| io::Error::other(e.to_string()))?;
+
+    let mut opts = FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_PATHMUSTEXIST;
+    if pick_folders {
+        opts |= FOS_PICKFOLDERS;
+    } else {
+        opts |= FOS_FILEMUSTEXIST;
+    }
+    if allow_multi {
+        opts |= FOS_ALLOWMULTISELECT;
+    }
+
+    // SAFETY: `dialog` is a valid initialized `IFileOpenDialog` COM object.
+    #[allow(unsafe_code)]
+    unsafe {
+        dialog
+            .SetOptions(opts)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        if zip_filter_only {
+            let label = wide_null("Signed Update Archive (*.zip)");
+            let pattern = wide_null("*.zip");
+            let spec = [COMDLG_FILTERSPEC {
+                pszName: PCWSTR(label.as_ptr()),
+                pszSpec: PCWSTR(pattern.as_ptr()),
+            }];
+            let _ = dialog.SetFileTypes(&spec);
+        }
+        if let Err(err) = dialog.Show(None) {
+            if err.code() == ERROR_CANCELLED.to_hresult() {
+                return Ok(Vec::new());
+            }
+            return Err(io::Error::other(err.to_string()));
+        }
+        let results = dialog
+            .GetResults()
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let count = results
+            .GetCount()
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let mut selected = Vec::with_capacity(count as usize);
+        for idx in 0..count {
+            let item = results
+                .GetItemAt(idx)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            let pwstr = item
+                .GetDisplayName(SIGDN_FILESYSPATH)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            let path = pwstr.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(pwstr.0.cast()));
+            if !path.is_empty() {
+                selected.push(path);
+            }
+        }
+        Ok(selected)
+    }
 }
 
 /// Enumerates accessible local fixed drive roots (`C:\`, `D:\`, ...).

@@ -195,7 +195,7 @@ fn pipe_scan_quarantine_and_export_work_end_to_end() {
         panic!("expected MaybeScanProgress");
     };
 
-    for _ in 0..40 {
+    for _ in 0..240 {
         let ServiceReply::MaybeScanProgress(active) = call_pipe_operation(
             &pipe,
             Duration::from_secs(2),
@@ -207,7 +207,7 @@ fn pipe_scan_quarantine_and_export_work_end_to_end() {
         if active.is_none() {
             break;
         }
-        thread::sleep(Duration::from_millis(75));
+        thread::sleep(Duration::from_millis(250));
     }
 
     let ServiceReply::MaybeScanReport(Some(report)) = call_pipe_operation(
@@ -579,4 +579,150 @@ fn sprint10_and_11_security_and_maintenance_ops_work_via_pipe() {
     assert_ne!(sw.len(), 0);
 
     host.shutdown();
+}
+
+#[test]
+fn sprint13_concurrent_multi_scan_auto_quarantine_drives_and_updates_work() {
+    let data_dir = TempDir::new().expect("data dir");
+    let work_dir = TempDir::new().expect("work dir");
+    let (dir_a, dir_b) = setup_sprint13_scan_fixtures(&work_dir);
+
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    // 1. ListScanDrives returns host drives
+    let ServiceReply::ScanDrives(drives) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::ListScanDrives,
+    )
+    .expect("list scan drives") else {
+        panic!("expected ScanDrives");
+    };
+    assert_ne!(drives.len(), 0);
+
+    // 2. Enable auto_quarantine so ScanReport records quarantined_files accurately
+    let ServiceReply::Settings(cur_settings) =
+        call_pipe_operation(&pipe, Duration::from_secs(3), ServiceOperation::GetSettings)
+            .expect("get settings")
+    else {
+        panic!("expected Settings");
+    };
+    let _ = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::UpdateSettings {
+            patch: SettingsPatch {
+                auto_quarantine: Some(true),
+                ..SettingsPatch::default()
+            },
+            expected_revision: cur_settings.revision,
+        },
+    )
+    .expect("enable auto quarantine");
+
+    // 3. Unconfirmed InstallAppUpdate must be rejected
+    let unconfirmed_err = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::InstallAppUpdate {
+            version: "0.1.0-alpha.99".to_owned(),
+            confirmed: false,
+        },
+    )
+    .expect_err("unconfirmed app update install must fail");
+    assert_eq!(unconfirmed_err.code, ApiErrorCode::InvalidInput);
+
+    // 4. Launch two distinct concurrent scans back-to-back
+    let ServiceReply::MaybeScanProgress(Some(job_a)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::StartScan {
+            request: ScanRequest {
+                mode: ScanMode::Custom,
+                targets: vec![dir_a.to_string_lossy().into_owned()],
+                use_smart_cache: false,
+            },
+        },
+    )
+    .expect("start scan A") else {
+        panic!("expected job A progress");
+    };
+
+    let ServiceReply::MaybeScanProgress(Some(job_b)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::StartScan {
+            request: ScanRequest {
+                mode: ScanMode::Custom,
+                targets: vec![dir_b.to_string_lossy().into_owned()],
+                use_smart_cache: false,
+            },
+        },
+    )
+    .expect("start scan B") else {
+        panic!("expected job B progress");
+    };
+    assert_ne!(job_a.job_id, job_b.job_id);
+
+    // Verify both concurrent jobs appear or complete cleanly across GetActiveScans + GetScanReport
+    let ServiceReply::ActiveScans(_) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetActiveScans,
+    )
+    .expect("get active scans") else {
+        panic!("expected ActiveScans");
+    };
+
+    // Wait for both jobs to persist into GetScanReport (allows real ClamAV DB load on hosts with ClamAV installed)
+    let report_a = wait_for_scan_report(&pipe, &job_a.job_id);
+    let report_b = wait_for_scan_report(&pipe, &job_b.job_id);
+    assert_eq!(report_a.detected_files, 1);
+    assert_eq!(report_a.quarantined_files, 1);
+    assert_eq!(report_a.failed_quarantines, 0);
+    assert_eq!(report_b.detected_files, 0);
+    assert_ne!(report_b.scanned_files, 0);
+
+    host.shutdown();
+}
+
+fn setup_sprint13_scan_fixtures(work_dir: &TempDir) -> (PathBuf, PathBuf) {
+    let dir_a = work_dir.path().join("scan_a");
+    let dir_b = work_dir.path().join("scan_b");
+    fs::create_dir_all(&dir_a).expect("mkdir a");
+    fs::create_dir_all(&dir_b).expect("mkdir b");
+    fs::write(
+        dir_a.join("safe-marker.txt"),
+        concat!(
+            "SHIELDPLUS-SAFE-VERIFICATION-MARKER\n",
+            "SIMULATED-DETECTION-TEST-ONLY\n"
+        ),
+    )
+    .expect("write marker");
+    for i in 0..16 {
+        fs::write(
+            dir_b.join(format!("clean_{i:02}.txt")),
+            format!("clean file {i}"),
+        )
+        .expect("write clean b");
+    }
+    (dir_a, dir_b)
+}
+
+fn wait_for_scan_report(pipe: &str, job_id: &str) -> shieldplus_contracts::scan::ScanReport {
+    for _ in 0..240 {
+        if let Ok(ServiceReply::MaybeScanReport(Some(report))) = call_pipe_operation(
+            pipe,
+            Duration::from_secs(2),
+            ServiceOperation::GetScanReport {
+                job_id: job_id.to_owned(),
+            },
+        ) {
+            return *report;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    panic!("timed out waiting for scan report {job_id}");
 }

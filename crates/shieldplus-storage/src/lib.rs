@@ -21,9 +21,10 @@ use shieldplus_contracts::{
         ScanSchedule, ScheduleCadence,
     },
     scan::{
-        ExclusionEntry, ExclusionKind, QuarantineItem, QuarantineState, SCAN_HISTORY_MAX_PAGE,
-        SCAN_HISTORY_PAGE_SIZE, ScanEngine, ScanHistoryEntry, ScanHistoryPage, ScanJobStatus,
-        ScanMode, ScanReport, ScanVerdict, UpdateChannel, UpdateGeneration, UpdateJobSummary,
+        ChannelCheckState, ExclusionEntry, ExclusionKind, QuarantineItem, QuarantineState,
+        SCAN_HISTORY_MAX_PAGE, SCAN_HISTORY_PAGE_SIZE, ScanEngine, ScanHistoryEntry,
+        ScanHistoryPage, ScanJobStatus, ScanMode, ScanReport, ScanVerdict, UpdateChannel,
+        UpdateChannelStatus, UpdateGeneration, UpdateJobSummary,
     },
     security_intel::{
         CanaryState, CanaryStatus, CorrelatedThreatRecord, IntegrityBaselineEntry,
@@ -847,6 +848,107 @@ impl Storage {
                 message: row.get(4)?,
                 reboot_required: row.get::<_, i64>(5)? != 0,
                 timestamp_unix_seconds: u64::try_from(row.get::<_, i64>(6)?).unwrap_or(0),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    /// Inserts or updates the persistent check/install state for an update channel.
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL or integer conversion failure.
+    pub fn upsert_channel_state(&self, status: &UpdateChannelStatus) -> Result<(), StorageError> {
+        let conn = self.lock_conn()?;
+        let checked = status
+            .last_checked_unix_seconds
+            .map(sqlite_int)
+            .transpose()?;
+        let installed = status
+            .last_installed_unix_seconds
+            .map(sqlite_int)
+            .transpose()?;
+        let avail_size = status.available_size_bytes.map(sqlite_int).transpose()?;
+        conn.execute(
+            "INSERT INTO update_channel_state (
+                channel, display_name, installed_version, latest_version,
+                last_checked, last_installed, state, source, verification_status,
+                available_size_bytes, release_notes, download_url, expected_sha256,
+                error_message, rollback_available
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            ON CONFLICT(channel) DO UPDATE SET
+                display_name = excluded.display_name,
+                installed_version = excluded.installed_version,
+                latest_version = excluded.latest_version,
+                last_checked = excluded.last_checked,
+                last_installed = excluded.last_installed,
+                state = excluded.state,
+                source = excluded.source,
+                verification_status = excluded.verification_status,
+                available_size_bytes = excluded.available_size_bytes,
+                release_notes = excluded.release_notes,
+                download_url = excluded.download_url,
+                expected_sha256 = excluded.expected_sha256,
+                error_message = excluded.error_message,
+                rollback_available = excluded.rollback_available",
+            params![
+                channel_name(status.channel),
+                status.display_name,
+                status.installed_version,
+                status.latest_version,
+                checked,
+                installed,
+                channel_state_name(status.state),
+                status.source,
+                status.verification_status,
+                avail_size,
+                status.release_notes,
+                status.download_url,
+                status.expected_sha256,
+                status.error_message,
+                i64::from(status.rollback_available),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Lists persisted update channel states.
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL failure.
+    pub fn list_channel_states(&self) -> Result<Vec<UpdateChannelStatus>, StorageError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT channel, display_name, installed_version, latest_version,
+                    last_checked, last_installed, state, source, verification_status,
+                    available_size_bytes, release_notes, download_url, expected_sha256,
+                    error_message, rollback_available
+             FROM update_channel_state",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            let ch_str: String = row.get(0)?;
+            let state_str: String = row.get(6)?;
+            Ok(UpdateChannelStatus {
+                channel: parse_channel(&ch_str),
+                display_name: row.get(1)?,
+                installed_version: row.get(2)?,
+                latest_version: row.get(3)?,
+                last_checked_unix_seconds: row
+                    .get::<_, Option<i64>>(4)?
+                    .and_then(|v| u64::try_from(v).ok()),
+                last_installed_unix_seconds: row
+                    .get::<_, Option<i64>>(5)?
+                    .and_then(|v| u64::try_from(v).ok()),
+                state: parse_channel_state(&state_str),
+                source: row.get(7)?,
+                verification_status: row.get(8)?,
+                available_size_bytes: row
+                    .get::<_, Option<i64>>(9)?
+                    .and_then(|v| u64::try_from(v).ok()),
+                release_notes: row.get(10)?,
+                download_url: row.get(11)?,
+                expected_sha256: row.get(12)?,
+                error_message: row.get(13)?,
+                rollback_available: row.get::<_, i64>(14)? != 0,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -2076,8 +2178,12 @@ fn unsigned_int(value: i64) -> Result<u64, StorageError> {
 fn status_name(status: ScanJobStatus) -> &'static str {
     match status {
         ScanJobStatus::Queued => "queued",
+        ScanJobStatus::Preparing => "preparing",
         ScanJobStatus::Running => "running",
+        ScanJobStatus::Pausing => "pausing",
         ScanJobStatus::Paused => "paused",
+        ScanJobStatus::Resuming => "resuming",
+        ScanJobStatus::Cancelling => "cancelling",
         ScanJobStatus::Completed => "completed",
         ScanJobStatus::Partial => "partial",
         ScanJobStatus::Cancelled => "cancelled",
@@ -2119,6 +2225,7 @@ fn engine_name(engine: ScanEngine) -> &'static str {
 fn channel_name(channel: UpdateChannel) -> &'static str {
     match channel {
         UpdateChannel::ClamAv => "clamAv",
+        UpdateChannel::ClamAvEngine => "clamAvEngine",
         UpdateChannel::YaraRules => "yaraRules",
         UpdateChannel::ThreatFeed => "threatFeed",
         UpdateChannel::VulnerabilityFeed => "vulnerabilityFeed",
@@ -2128,11 +2235,50 @@ fn channel_name(channel: UpdateChannel) -> &'static str {
 
 fn parse_channel(s: &str) -> UpdateChannel {
     match s {
+        "clamAvEngine" => UpdateChannel::ClamAvEngine,
         "yaraRules" => UpdateChannel::YaraRules,
         "threatFeed" => UpdateChannel::ThreatFeed,
         "vulnerabilityFeed" => UpdateChannel::VulnerabilityFeed,
         "application" => UpdateChannel::Application,
         _ => UpdateChannel::ClamAv,
+    }
+}
+
+fn channel_state_name(state: ChannelCheckState) -> &'static str {
+    match state {
+        ChannelCheckState::NeverChecked => "neverChecked",
+        ChannelCheckState::Checking => "checking",
+        ChannelCheckState::UpToDate => "upToDate",
+        ChannelCheckState::UpdateAvailable => "updateAvailable",
+        ChannelCheckState::Downloading => "downloading",
+        ChannelCheckState::Verifying => "verifying",
+        ChannelCheckState::Installing => "installing",
+        ChannelCheckState::Reloading => "reloading",
+        ChannelCheckState::RestartRequired => "restartRequired",
+        ChannelCheckState::UpdateCompleted => "updateCompleted",
+        ChannelCheckState::CheckFailed => "checkFailed",
+        ChannelCheckState::UpdateFailed => "updateFailed",
+        ChannelCheckState::Offline => "offline",
+        ChannelCheckState::Unavailable => "unavailable",
+    }
+}
+
+fn parse_channel_state(raw: &str) -> ChannelCheckState {
+    match raw {
+        "checking" => ChannelCheckState::Checking,
+        "upToDate" => ChannelCheckState::UpToDate,
+        "updateAvailable" => ChannelCheckState::UpdateAvailable,
+        "downloading" => ChannelCheckState::Downloading,
+        "verifying" => ChannelCheckState::Verifying,
+        "installing" => ChannelCheckState::Installing,
+        "reloading" => ChannelCheckState::Reloading,
+        "restartRequired" => ChannelCheckState::RestartRequired,
+        "updateCompleted" => ChannelCheckState::UpdateCompleted,
+        "checkFailed" => ChannelCheckState::CheckFailed,
+        "updateFailed" => ChannelCheckState::UpdateFailed,
+        "offline" => ChannelCheckState::Offline,
+        "unavailable" => ChannelCheckState::Unavailable,
+        _ => ChannelCheckState::NeverChecked,
     }
 }
 

@@ -21,7 +21,7 @@ export function DashboardView({
   connected,
   isDesktopRuntime,
   startingService,
-  scanPending,
+  activeScanCount,
   language,
   onStartService,
   onLaunchScan,
@@ -32,7 +32,7 @@ export function DashboardView({
   connected: boolean;
   isDesktopRuntime: boolean;
   startingService: boolean;
-  scanPending: boolean;
+  activeScanCount: number;
   language: 'en' | 'id';
   onStartService: () => void;
   onLaunchScan: (mode: ScanMode) => void;
@@ -131,12 +131,24 @@ export function DashboardView({
         ) : null}
       </section>
 
-      <h2 className="section-heading">{idLang ? 'Pindai komputer Anda' : 'Scan your computer'}</h2>
+      <h2 className="section-heading">
+        {idLang ? 'Pindai komputer Anda' : 'Scan your computer'}
+        {activeScanCount > 0 ? (
+          <button
+            type="button"
+            className="btn btn-compact"
+            style={{ marginLeft: 10 }}
+            onClick={() => onNavigate('scan', 'run')}
+          >
+            {idLang ? `${activeScanCount} pemindaian aktif` : `${activeScanCount} active scan(s)`}
+          </button>
+        ) : null}
+      </h2>
       <div className="scan-tiles">
         <button
           type="button"
           className="scan-tile"
-          disabled={!connected || scanPending}
+          disabled={!connected || activeScanCount >= 3}
           onClick={() => onLaunchScan('quick')}
         >
           <QuickScanIcon size={22} />
@@ -145,7 +157,7 @@ export function DashboardView({
         <button
           type="button"
           className="scan-tile"
-          disabled={!connected || scanPending}
+          disabled={!connected || activeScanCount >= 3}
           onClick={() => onLaunchScan('full')}
         >
           <NavIcon id="scan" size={22} />

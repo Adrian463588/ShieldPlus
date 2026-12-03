@@ -857,3 +857,227 @@ textarea {
     max-height: calc(100vh - 90px);
   }
 }
+
+/* Sprint 13 Clean Crayon v2 extensions */
+.scan-mode-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 860px) {
+  .scan-mode-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+.scan-mode-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-medium);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+  transition: border-color var(--motion-hover) ease;
+}
+
+.scan-mode-card.active-choice {
+  border-color: var(--primary);
+}
+
+.scan-mode-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.scan-mode-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.scan-mode-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.scan-mode-desc {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.drive-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.drive-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.active-scan-card {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-medium);
+  background: var(--surface);
+  margin-bottom: 10px;
+}
+
+.active-scan-card.compact {
+  padding: 12px 14px;
+}
+
+.scan-metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.scan-pct {
+  font-size: 24px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.scan-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  margin-bottom: 10px;
+}
+
+.scan-stat-label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.scan-stat-val {
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.scan-stat-val.threat {
+  color: var(--warning);
+}
+
+.progress-fill.indeterminate {
+  width: 38%;
+  animation: crayon-sweep 1.4s ease-in-out infinite;
+}
+
+@keyframes crayon-sweep {
+  0% { transform: translateX(-90%); }
+  50% { transform: translateX(115%); }
+  100% { transform: translateX(260%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill.indeterminate {
+    width: 100%;
+    opacity: 0.65;
+    animation: none;
+  }
+}
+
+.update-center-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.update-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.update-row:last-child {
+  border-bottom: none;
+}
+
+.update-row-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.update-row-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.update-row-meta {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.cleanup-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-radius: var(--radius-medium);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  margin: 12px 0;
+}
+
+.cleanup-hero-value {
+  margin-top: 2px;
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--success);
+}
+
+.cleanup-split-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.native-dialog {
+  max-width: 460px;
+  width: calc(100vw - 32px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-medium);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 20px;
+  box-shadow: var(--surface-shadow);
+}
+
+.native-dialog::backdrop {
+  background: rgb(15 23 34 / 45%);
+}

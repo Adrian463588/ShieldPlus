@@ -74,9 +74,13 @@ pub fn authorize_operation(
         }
         | ServiceOperation::EmptyRecycleBin {
             confirmed: false, ..
+        }
+        | ServiceOperation::InstallAppUpdate {
+            confirmed: false, ..
         } => Err(ApiError {
             code: ApiErrorCode::InvalidInput,
-            message: "Explicit user confirmation is required for permanent deletion.".to_owned(),
+            message: "Explicit user confirmation is required for this sensitive operation."
+                .to_owned(),
         }),
         _ => Ok(()),
     }

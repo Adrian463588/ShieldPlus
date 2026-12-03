@@ -22,7 +22,7 @@ use shieldplus_contracts::{
 use shieldplus_scanner::{
     YaraScanner,
     clamav::ClamAvScanner,
-    pipeline::{PipelineConfig, run_scan_pipeline},
+    pipeline::{PipelineConfig, resolve_scan_targets, run_scan_pipeline},
     quarantine::QuarantineManager,
     updater::UpdateManager,
 };
@@ -32,12 +32,29 @@ use uuid::Uuid;
 
 use crate::config::{ServiceConfig, ServiceRuntimeMode};
 
+const MAX_CONCURRENT_SCANS: usize = 3;
+
 #[derive(Debug, Clone)]
 pub struct ActiveScanHandle {
     pub job_id: String,
+    pub dedup_key: String,
     pub progress: ScanProgress,
     pub paused: Arc<AtomicBool>,
     pub cancelled: Arc<AtomicBool>,
+}
+
+#[must_use]
+pub const fn is_active_scan_status(status: ScanJobStatus) -> bool {
+    matches!(
+        status,
+        ScanJobStatus::Queued
+            | ScanJobStatus::Preparing
+            | ScanJobStatus::Running
+            | ScanJobStatus::Pausing
+            | ScanJobStatus::Paused
+            | ScanJobStatus::Resuming
+            | ScanJobStatus::Cancelling
+    )
 }
 
 #[derive(Debug, Default)]
@@ -71,7 +88,7 @@ pub struct ServiceContext {
     pub quarantine: QuarantineManager,
     pub updater: UpdateManager,
     pub shutdown: Arc<AtomicBool>,
-    pub active_scan: Mutex<Option<ActiveScanHandle>>,
+    pub active_scans: Mutex<Vec<ActiveScanHandle>>,
     pub monitor: Mutex<MonitorTelemetry>,
     pub previews: Mutex<CachedPreviewState>,
     pub cleanup_gate: Mutex<()>,
@@ -111,7 +128,7 @@ impl ServiceContext {
             quarantine,
             updater,
             shutdown: Arc::new(AtomicBool::new(false)),
-            active_scan: Mutex::new(None),
+            active_scans: Mutex::new(Vec::new()),
             monitor: Mutex::new(MonitorTelemetry::default()),
             previews: Mutex::new(CachedPreviewState::default()),
             cleanup_gate: Mutex::new(()),
@@ -318,45 +335,83 @@ impl ServiceContext {
         }
     }
 
-    /// Launches a background scan job unless another job is already running.
+    /// Returns all currently active or finalizing scan progress entries.
     ///
     /// # Errors
-    /// Returns an error string if another scan is active.
+    /// Returns an error if the active scan mutex is poisoned.
+    pub fn list_active_scans(&self) -> Result<Vec<ScanProgress>, String> {
+        let guard = self
+            .active_scans
+            .lock()
+            .map_err(|_| "Scan mutex poisoned".to_owned())?;
+        Ok(guard.iter().map(|h| h.progress.clone()).collect())
+    }
+
+    /// Returns the most relevant primary active scan for backward-compatible single-slot callers.
+    ///
+    /// # Errors
+    /// Returns an error if the active scan mutex is poisoned.
+    pub fn primary_active_scan(&self) -> Result<Option<ScanProgress>, String> {
+        let guard = self
+            .active_scans
+            .lock()
+            .map_err(|_| "Scan mutex poisoned".to_owned())?;
+        Ok(guard.first().map(|h| h.progress.clone()))
+    }
+
+    /// Launches a bounded background scan job (up to 3 concurrent non-duplicate scans).
+    ///
+    /// # Errors
+    /// Returns an error string if the same scan targets are already active or the worker pool is full.
     pub fn start_background_scan(
         self: &Arc<Self>,
         request: ScanRequest,
     ) -> Result<ScanProgress, String> {
+        let resolved_targets = resolve_scan_targets(&request);
+        let dedup_key = build_scan_dedup_key(request.mode, &resolved_targets);
+
         let mut active_guard = self
-            .active_scan
+            .active_scans
             .lock()
             .map_err(|_| "Scan mutex poisoned".to_owned())?;
-        if let Some(existing) = active_guard.as_ref()
-            && matches!(
-                existing.progress.status,
-                ScanJobStatus::Queued | ScanJobStatus::Running | ScanJobStatus::Paused
-            )
-        {
-            return Err("Another scan job is already in progress.".to_owned());
+        active_guard.retain(|h| is_active_scan_status(h.progress.status));
+
+        if active_guard.iter().any(|h| h.dedup_key == dedup_key) {
+            return Err("A scan with the same mode and targets is already in progress.".to_owned());
+        }
+        if active_guard.len() >= MAX_CONCURRENT_SCANS {
+            return Err(format!(
+                "Maximum concurrent scans ({MAX_CONCURRENT_SCANS}) reached. Wait or cancel a running scan."
+            ));
         }
 
         let job_id = format!("scan-{}", Uuid::new_v4());
         let initial = ScanProgress {
             job_id: job_id.clone(),
             status: ScanJobStatus::Queued,
+            status_detail: Some("Starting scan worker...".to_owned()),
             mode: request.mode,
             current_path: None,
             scanned_files: 0,
+            files_discovered: 0,
+            files_analyzed: 0,
             skipped_files: 0,
             detected_files: 0,
+            quarantined_files: 0,
+            failed_quarantines: 0,
             error_files: 0,
             cached_files: 0,
             total_files: None,
+            started_at_unix_seconds: now_unix_seconds(),
+            targets: resolved_targets,
+            engine_label: Some("Initializing".to_owned()),
         };
         let paused = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::new(AtomicBool::new(false));
 
-        *active_guard = Some(ActiveScanHandle {
+        active_guard.push(ActiveScanHandle {
             job_id: job_id.clone(),
+            dedup_key,
             progress: initial.clone(),
             paused: Arc::clone(&paused),
             cancelled: Arc::clone(&cancelled),
@@ -365,12 +420,17 @@ impl ServiceContext {
 
         let ctx = Arc::clone(self);
         let jid = job_id.clone();
-        std::thread::Builder::new()
+        if let Err(err) = std::thread::Builder::new()
             .name(format!("scan-{jid}"))
             .spawn(move || {
                 ctx.execute_scan_job(&jid, &request, &paused, &cancelled);
             })
-            .map_err(|e| format!("Failed spawning scan worker: {e}"))?;
+        {
+            if let Ok(mut guard) = self.active_scans.lock() {
+                guard.retain(|h| h.job_id != job_id);
+            }
+            return Err(format!("Failed spawning scan worker: {err}"));
+        }
 
         Ok(initial)
     }
@@ -413,7 +473,7 @@ impl ServiceContext {
         let combined_cancel = Arc::new(AtomicBool::new(false));
         let cancel_handle = Arc::clone(cancelled);
         let shutdown_handle = Arc::clone(&self.shutdown);
-        let report = run_scan_pipeline(
+        let mut report = run_scan_pipeline(
             job_id,
             request,
             &config,
@@ -427,9 +487,8 @@ impl ServiceContext {
                 {
                     combined_cancel.store(true, Ordering::Relaxed);
                 }
-                if let Ok(mut guard) = self.active_scan.lock()
-                    && let Some(slot) = guard.as_mut()
-                    && slot.job_id == job_id
+                if let Ok(mut guard) = self.active_scans.lock()
+                    && let Some(slot) = guard.iter_mut().find(|h| h.job_id == job_id)
                 {
                     slot.progress = progress;
                 }
@@ -437,25 +496,27 @@ impl ServiceContext {
         );
 
         let now = now_unix_seconds();
-        if let Err(err) = self.storage.save_scan_report(&report, now) {
-            self.record_error(&format!("Failed saving scan report {job_id}: {err}"));
-        }
-        self.record_report_correlations(&report, now);
-
         if let Ok(settings) = self.storage.get_settings()
             && settings.auto_quarantine
             && !report.findings.is_empty()
         {
-            self.auto_quarantine_findings(&report);
+            let (quarantined_files, failed_quarantines) = self.auto_quarantine_findings(&report);
+            report.quarantined_files = quarantined_files;
+            report.failed_quarantines = failed_quarantines;
         }
+
+        if let Err(err) = self.storage.save_scan_report(&report, now) {
+            self.record_error(&format!("Failed saving scan report {job_id}: {err}"));
+        }
+        self.record_report_correlations(&report, now);
 
         if report.verdict == ScanVerdict::Detected {
             self.push_notification(
                 "high",
                 "Threat detected during scan",
                 &format!(
-                    "{} file(s) matched detection signatures in {:?} scan.",
-                    report.detected_files, report.mode
+                    "{} file(s) matched detection signatures in {:?} scan ({} quarantined).",
+                    report.detected_files, report.mode, report.quarantined_files
                 ),
                 "/scan",
             );
@@ -471,19 +532,17 @@ impl ServiceContext {
             sev,
             &format!("{:?} scan finished ({:?})", report.mode, report.verdict),
             &format!(
-                "Scanned {} files, detected {}, skipped {}, errors {}.",
+                "Scanned {} files, detected {}, quarantined {}, skipped {}, errors {}.",
                 report.scanned_files,
                 report.detected_files,
+                report.quarantined_files,
                 report.skipped_files,
                 report.error_files
             ),
         );
 
-        if let Ok(mut guard) = self.active_scan.lock()
-            && let Some(slot) = guard.as_ref()
-            && slot.job_id == job_id
-        {
-            *guard = None;
+        if let Ok(mut guard) = self.active_scans.lock() {
+            guard.retain(|h| h.job_id != job_id);
         }
         report
     }
@@ -505,8 +564,10 @@ impl ServiceContext {
         }
     }
 
-    fn auto_quarantine_findings(&self, report: &ScanReport) {
+    fn auto_quarantine_findings(&self, report: &ScanReport) -> (u64, u64) {
         let mut processed = Vec::new();
+        let mut quarantined_count = 0_u64;
+        let mut failed_count = 0_u64;
         for finding in &report.findings {
             let lower = finding.path.to_ascii_lowercase();
             if processed.contains(&lower) {
@@ -521,16 +582,27 @@ impl ServiceContext {
                     finding.engine,
                     &finding.signature,
                 );
-                if let Ok(item) = res {
-                    self.log_event(
-                        "quarantine",
-                        "high",
-                        "Threat automatically quarantined",
-                        &format!("Isolated {} ({})", item.original_path, finding.signature),
-                    );
+                match res {
+                    Ok(item) => {
+                        quarantined_count += 1;
+                        self.log_event(
+                            "quarantine",
+                            "high",
+                            "Threat automatically quarantined",
+                            &format!("Isolated {} ({})", item.original_path, finding.signature),
+                        );
+                    }
+                    Err(err) => {
+                        failed_count += 1;
+                        self.record_error(&format!(
+                            "Auto-quarantine failed for {}: {err}",
+                            finding.path
+                        ));
+                    }
                 }
             }
         }
+        (quarantined_count, failed_count)
     }
 
     /// Starts or replaces background `ReadDirectoryChangesW` watchers.
@@ -586,4 +658,14 @@ pub fn mode_label(mode: ScanMode) -> &'static str {
         ScanMode::Scheduled => "Scheduled",
         ScanMode::Realtime => "Real-time",
     }
+}
+
+fn build_scan_dedup_key(mode: ScanMode, targets: &[String]) -> String {
+    let mut normalized: Vec<String> = targets
+        .iter()
+        .map(|t| t.trim().to_ascii_lowercase())
+        .collect();
+    normalized.sort();
+    normalized.dedup();
+    format!("{}|{}", mode_label(mode), normalized.join(";"))
 }

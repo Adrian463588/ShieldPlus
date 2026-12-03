@@ -75,8 +75,12 @@ pub struct RuntimeStatus {
 #[serde(rename_all = "camelCase")]
 pub enum ScanJobStatus {
     Queued,
+    Preparing,
     Running,
+    Pausing,
     Paused,
+    Resuming,
+    Cancelling,
     Completed,
     Partial,
     Cancelled,
@@ -99,6 +103,22 @@ pub struct ScanProgress {
     pub cached_files: u64,
     #[serde(default)]
     pub total_files: Option<u64>,
+    #[serde(default)]
+    pub status_detail: Option<String>,
+    #[serde(default)]
+    pub files_discovered: u64,
+    #[serde(default)]
+    pub files_analyzed: u64,
+    #[serde(default)]
+    pub quarantined_files: u64,
+    #[serde(default)]
+    pub failed_quarantines: u64,
+    #[serde(default)]
+    pub started_at_unix_seconds: u64,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub engine_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,11 +176,27 @@ pub struct ScanReport {
     #[serde(default)]
     pub cached_files: u64,
     #[serde(default)]
+    pub files_analyzed: u64,
+    #[serde(default)]
+    pub quarantined_files: u64,
+    #[serde(default)]
+    pub failed_quarantines: u64,
+    #[serde(default)]
     pub started_at_unix_seconds: u64,
     #[serde(default)]
     pub ended_at_unix_seconds: u64,
     pub findings: Vec<ScanFinding>,
     pub issues: Vec<ScanIssue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanDriveInfo {
+    pub root_path: String,
+    pub label: String,
+    pub drive_kind: String,
+    pub total_bytes: u64,
+    pub free_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -253,10 +289,52 @@ pub struct ExclusionEntry {
 #[serde(rename_all = "camelCase")]
 pub enum UpdateChannel {
     ClamAv,
+    ClamAvEngine,
     YaraRules,
     ThreatFeed,
     VulnerabilityFeed,
     Application,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChannelCheckState {
+    #[default]
+    NeverChecked,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Downloading,
+    Verifying,
+    Installing,
+    Reloading,
+    RestartRequired,
+    UpdateCompleted,
+    CheckFailed,
+    UpdateFailed,
+    Offline,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateChannelStatus {
+    pub channel: UpdateChannel,
+    pub display_name: String,
+    pub installed_version: Option<String>,
+    pub latest_version: Option<String>,
+    pub last_checked_unix_seconds: Option<u64>,
+    pub last_installed_unix_seconds: Option<u64>,
+    pub state: ChannelCheckState,
+    pub source: String,
+    pub verification_status: String,
+    pub available_size_bytes: Option<u64>,
+    pub release_notes: Option<String>,
+    pub download_url: Option<String>,
+    pub expected_sha256: Option<String>,
+    pub error_message: Option<String>,
+    #[serde(default)]
+    pub rollback_available: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -291,6 +369,14 @@ pub struct UpdateStatusOverview {
     pub recent_jobs: Vec<UpdateJobSummary>,
     pub freshclam_available: bool,
     pub offline_mode_note: String,
+    #[serde(default)]
+    pub channels: Vec<UpdateChannelStatus>,
+    #[serde(default)]
+    pub overall_state: ChannelCheckState,
+    #[serde(default)]
+    pub last_checked_unix_seconds: Option<u64>,
+    #[serde(default)]
+    pub app_version: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
