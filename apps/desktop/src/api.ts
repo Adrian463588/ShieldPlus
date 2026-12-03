@@ -1054,6 +1054,8 @@ export const listInstalledSoftware = () =>
 
 export const ollamaDiscover = (cloudEnabled: boolean) =>
   invoke<OllamaDiscoveryStatus>('ollama_discover', { cloudEnabled });
+export const ollamaWarmModel = (model: string) =>
+  invoke<void>('ollama_warm_model', { model });
 export const ollamaProbeCloud = (model: string, allowCloud: boolean) =>
   invoke<[OllamaCloudState, string]>('ollama_probe_cloud', { model, allowCloud });
 export const ollamaPullModel = (

@@ -1,6 +1,7 @@
 mod schema;
 
 use std::{
+    collections::HashMap,
     error::Error,
     fmt,
     path::Path,
@@ -462,6 +463,105 @@ impl Storage {
     pub fn invalidate_smart_cache(&self) -> Result<(), StorageError> {
         let conn = self.lock_conn()?;
         conn.execute("DELETE FROM smart_cache", [])?;
+        Ok(())
+    }
+
+    /// Loads all clean Smart Scan cache records for a generation key in one SQLite query (`E18-F01`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL failure or invalid stored integers.
+    pub fn load_clean_smart_cache_map(
+        &self,
+        generation_key: &str,
+    ) -> Result<HashMap<String, SmartCacheRecord>, StorageError> {
+        let conn = self.lock_conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT file_identity, volume_serial, file_index, size_bytes, modified_unix_seconds, sha256
+             FROM smart_cache WHERE generation_key = ?1 AND verdict = 'clean'",
+        )?;
+        let rows = stmt.query_map(params![generation_key], |row| {
+            let file_identity: String = row.get(0)?;
+            let vol_raw: i64 = row.get(1)?;
+            let idx_raw: i64 = row.get(2)?;
+            let size_raw: i64 = row.get(3)?;
+            let mod_raw: i64 = row.get(4)?;
+            let sha256: String = row.get(5)?;
+            Ok((file_identity, vol_raw, idx_raw, size_raw, mod_raw, sha256))
+        })?;
+        let mut out = HashMap::new();
+        for row in rows {
+            let (file_identity, vol_raw, idx_raw, size_raw, mod_raw, sha256) = row?;
+            let volume_serial = u32::try_from(vol_raw).unwrap_or(0);
+            let file_index = u64::try_from(idx_raw).unwrap_or(0);
+            let size_bytes = u64::try_from(size_raw).unwrap_or(0);
+            let modified_unix_seconds = u64::try_from(mod_raw).unwrap_or(0);
+            out.insert(
+                file_identity.clone(),
+                SmartCacheRecord {
+                    file_identity,
+                    volume_serial,
+                    file_index,
+                    size_bytes,
+                    modified_unix_seconds,
+                    sha256,
+                    generation_key: generation_key.to_owned(),
+                    verdict: ScanVerdict::Clean,
+                },
+            );
+        }
+        Ok(out)
+    }
+
+    /// Inserts or updates a batch of validated Smart Scan cache records inside one transaction (`E18-F01`).
+    ///
+    /// # Errors
+    /// Returns `StorageError` on SQL failure.
+    pub fn upsert_smart_cache_batch(
+        &self,
+        records: &[SmartCacheRecord],
+    ) -> Result<(), StorageError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        let now = sqlite_int(now_unix_seconds()?)?;
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO smart_cache (
+                    file_identity, volume_serial, file_index, size_bytes, modified_unix_seconds,
+                    sha256, generation_key, verdict, updated_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                ON CONFLICT(file_identity) DO UPDATE SET
+                    volume_serial = excluded.volume_serial,
+                    file_index = excluded.file_index,
+                    size_bytes = excluded.size_bytes,
+                    modified_unix_seconds = excluded.modified_unix_seconds,
+                    sha256 = excluded.sha256,
+                    generation_key = excluded.generation_key,
+                    verdict = excluded.verdict,
+                    updated_at = excluded.updated_at",
+            )?;
+            for record in records {
+                let verdict = match record.verdict {
+                    ScanVerdict::Clean => "clean",
+                    ScanVerdict::Detected => "detected",
+                    ScanVerdict::Unknown => continue,
+                };
+                stmt.execute(params![
+                    record.file_identity,
+                    i64::from(record.volume_serial),
+                    sqlite_int(record.file_index)?,
+                    sqlite_int(record.size_bytes)?,
+                    sqlite_int(record.modified_unix_seconds)?,
+                    record.sha256,
+                    record.generation_key,
+                    verdict,
+                    now,
+                ])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 

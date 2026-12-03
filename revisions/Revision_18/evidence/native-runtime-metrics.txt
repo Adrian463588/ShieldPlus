@@ -1,0 +1,22 @@
+TargetVersion: 0.1.0-alpha.6
+OS: Windows 11 x64
+PreFixDiscovery15s_Alpha5: 4550 files (~300/sec)
+PostFixDiscovery18s_Alpha6: 29440 files (~1635/sec)
+ClamAvSingleDbLoadMs: 42754
+ClamAvBatchSize_Alpha5: 500
+ClamAvBatchSize_Alpha6: 15000
+DownloadsConcurrentYaraTransitionSec: 1
+DownloadsClamAvDbLoadHeartbeatSec: 3..17
+DownloadsClamAvStreamTransitionSec: 18
+QuickScanPauseResumeOk: True
+CancelQuickScanMs: 4
+CancelCustomScanMs: 1
+RemainingActiveAfterCancel: 0
+ManifestExecutionLevel: requireAdministrator
+NonElevatedCreateProcessWin32Error: 740
+FirewallProfilesLoaded: domain=True,private=True,public=True
+OllamaModel: gemma4:e2b
+OllamaWarmupMs: 45349
+OllamaWarmChatMs: 451
+PlaywrightPageErrors: 0
+PlaywrightOverflow375px: 0

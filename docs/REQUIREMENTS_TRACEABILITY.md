@@ -165,3 +165,7 @@ See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for deta
 | E17-F02 | S15 | Inline Smart-Cache streaming progress in `run_scan_pipeline`, `4`-job UI concurrency parity & tray `Quick scan` service auto-connect | TC-E17-F02 | VERIFIED |
 | E17-F03 | S15 | Firewall quoted/invalid app path validation (`InvalidInput` vs `Unauthorized`) & single-click safe profile enablement | TC-E17-F03 | VERIFIED |
 | E17-F04 | S15 | Fast capability probing for 17+ Ollama models, staged HTTP 400 fallback preserving `think: false`, plain-text recovery on empty tool turns & action auto-connect | TC-E17-F04 | VERIFIED |
+| E18-F01 | S16 | Single-pass directory discovery, immediate `Running` transition, transactional SQLite Smart Cache batching & partial-scan clean-file persistence | TC-E18-F01 | VERIFIED |
+| E18-F02 | S16 | `15,000`-file ClamAV batching, 500ms DB-load keepalive heartbeat & two-phase progress weighting | TC-E18-F02 | VERIFIED |
+| E18-F03 | S16 | `10s` cold pipe startup window, Ollama `keep_alive: "10m"`, `150s` chat read timeout & non-blocking model prewarm | TC-E18-F03 | VERIFIED |
+| E18-F04 | S16 | `v0.1.0-alpha.6` NSIS installer + portable ZIP release packaging, live Windows 11 verification & Revision 18 evidence | TC-E18-F04 | VERIFIED |

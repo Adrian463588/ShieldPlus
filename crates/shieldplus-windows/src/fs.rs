@@ -97,9 +97,14 @@ pub struct FsWatchBatch {
 /// Checks whether a filesystem path is a reparse point (junction or symlink) without following it.
 #[must_use]
 pub fn is_reparse_point(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| is_metadata_reparse_point(&meta))
+}
+
+/// Checks whether already-loaded `Metadata` carries `FILE_ATTRIBUTE_REPARSE_POINT` without extra syscalls.
+#[must_use]
+pub fn is_metadata_reparse_point(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
-    fs::symlink_metadata(path)
-        .is_ok_and(|meta| (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0)
+    (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0) != 0
 }
 
 /// Checks whether a path carries `FILE_ATTRIBUTE_HIDDEN` without following reparse points (`E13-F02`).

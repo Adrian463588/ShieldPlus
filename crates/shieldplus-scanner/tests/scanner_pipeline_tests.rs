@@ -595,3 +595,85 @@ fn sprint15_smart_cache_streams_running_progress_without_preparing_stall() {
         "expected Running progress updates from smart-cache scan"
     );
 }
+
+#[test]
+fn partial_scan_caches_verified_clean_files_and_batches_clamav_above_5000() {
+    const { assert!(shieldplus_scanner::pipeline::CLAMAV_BATCH_SIZE >= 5_000) }
+
+    let dir = TempDir::new().expect("tempdir");
+    let target_dir = dir.path().join("targets");
+    fs::create_dir_all(&target_dir).expect("targets");
+    for idx in 0..8 {
+        let p = target_dir.join(format!("clean_{idx}.txt"));
+        fs::write(&p, format!("clean sample #{idx}")).expect("write clean sample");
+    }
+    let huge = target_dir.join("huge_archive.bin");
+    let f = File::create(&huge).expect("create huge sparse file");
+    f.set_len(65 * 1024 * 1024).expect("set 65 MiB length");
+
+    let store = Storage::open_in_memory().expect("storage");
+    let rule_path = dir.path().join("clean_check.yar");
+    fs::write(
+        &rule_path,
+        r#"rule Test_Partial_Cache_Marker { strings: $a = "SHIELDPLUS-PARTIAL-MARKER" condition: $a }"#,
+    )
+    .expect("write rule");
+    let yara = YaraScanner::compile_files(&[rule_path]).expect("compile yara");
+    let config = PipelineConfig {
+        data_dir: dir.path().join("data"),
+        vault_dir: dir.path().join("vault"),
+        generation_key: "yara=1;clamav=none".to_owned(),
+        yara_generation: Some("1".to_owned()),
+        pause_poll_interval: Duration::from_millis(10),
+    };
+    let paused = AtomicBool::new(false);
+    let cancelled = AtomicBool::new(false);
+    let mut events = Vec::new();
+
+    let report1 = run_scan_pipeline(
+        "job-partial-cache-1",
+        &ScanRequest {
+            mode: ScanMode::Custom,
+            targets: vec![target_dir.to_string_lossy().into_owned()],
+            use_smart_cache: true,
+        },
+        &config,
+        &store,
+        Some(&yara),
+        None,
+        &paused,
+        &cancelled,
+        |p| events.push(p),
+    );
+    assert_eq!(report1.status, ScanJobStatus::Partial);
+    assert_eq!(report1.verdict, ScanVerdict::Unknown);
+    assert_eq!(report1.skipped_files, 1);
+    assert_eq!(report1.scanned_files, 8);
+    assert!(
+        events.iter().any(|p| p.status == ScanJobStatus::Running
+            && p.scanned_files > 0
+            && p.total_files == Some(9)),
+        "expected immediate Running progress with total_files == 9"
+    );
+
+    let report2 = run_scan_pipeline(
+        "job-partial-cache-2",
+        &ScanRequest {
+            mode: ScanMode::Custom,
+            targets: vec![target_dir.to_string_lossy().into_owned()],
+            use_smart_cache: true,
+        },
+        &config,
+        &store,
+        Some(&yara),
+        None,
+        &paused,
+        &cancelled,
+        |_| {},
+    );
+    assert_eq!(report2.status, ScanJobStatus::Partial);
+    assert_eq!(report2.verdict, ScanVerdict::Unknown);
+    assert_eq!(report2.skipped_files, 1);
+    assert_eq!(report2.cached_files, 8);
+    assert_eq!(report2.files_analyzed, 0);
+}

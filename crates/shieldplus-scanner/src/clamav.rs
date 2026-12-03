@@ -466,7 +466,7 @@ impl ClamAvScanner {
     }
 }
 
-fn run_scan_process(
+pub(crate) fn run_scan_process(
     child: &mut Child,
     timeout: Duration,
     cancelled: &AtomicBool,
@@ -485,9 +485,21 @@ fn run_scan_process(
     let stdout_reader = thread::spawn(move || forward_lines(stdout, &sender));
     let stderr_reader = thread::spawn(move || capture_stderr(stderr));
     let started = Instant::now();
+    let mut last_heartbeat = Instant::now();
     let mut termination = ScanTermination::Completed;
     let exit_status = loop {
-        consume_lines(&receiver, metrics, on_progress);
+        if consume_lines(&receiver, metrics, on_progress) {
+            last_heartbeat = Instant::now();
+        } else if last_heartbeat.elapsed() >= Duration::from_millis(500) {
+            last_heartbeat = Instant::now();
+            on_progress(ClamAvProgress {
+                current_path: None,
+                scanned_files: metrics.scanned_files,
+                skipped_files: metrics.skipped_files,
+                detected_files: metrics.detected_files,
+                error_files: metrics.error_files,
+            });
+        }
 
         if cancelled.load(Ordering::Relaxed) {
             termination = ScanTermination::Cancelled;
@@ -711,10 +723,13 @@ fn consume_lines(
     receiver: &Receiver<String>,
     metrics: &mut ScanMetrics,
     on_progress: &mut impl FnMut(ClamAvProgress),
-) {
+) -> bool {
+    let mut any = false;
     while let Ok(line) = receiver.try_recv() {
+        any = true;
         consume_line(&line, metrics, on_progress);
     }
+    any
 }
 
 pub(super) fn consume_line(

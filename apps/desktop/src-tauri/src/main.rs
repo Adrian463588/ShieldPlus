@@ -192,6 +192,7 @@ fn main() -> tauri::Result<()> {
             backend::get_hardware_metrics,
             backend::list_installed_software,
             backend::ollama_discover,
+            backend::ollama_warm_model,
             backend::ollama_probe_cloud,
             backend::ollama_pull_model,
             backend::ollama_cancel_active,
