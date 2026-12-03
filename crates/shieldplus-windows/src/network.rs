@@ -2,6 +2,8 @@ use std::{
     collections::HashMap,
     ffi::c_void,
     net::{Ipv4Addr, Ipv6Addr},
+    os::windows::ffi::OsStrExt,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -11,7 +13,10 @@ use shieldplus_contracts::network::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, HANDLE, RPC_E_CHANGED_MODE},
+        Foundation::{
+            CloseHandle, ERROR_CANCELLED, ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE,
+            RPC_E_CHANGED_MODE,
+        },
         NetworkManagement::{
             IpHelper::{
                 GetExtendedTcpTable, GetExtendedUdpTable, MIB_TCP6TABLE_OWNER_PID,
@@ -33,13 +38,16 @@ use windows::{
                 CoUninitialize,
             },
             Threading::{
-                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                QueryFullProcessImageNameW,
+                GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32,
+                PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, WaitForSingleObject,
             },
             Variant::VARIANT,
         },
+        UI::Shell::{
+            SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW,
+        },
     },
-    core::{BSTR, Interface, PWSTR},
+    core::{BSTR, Interface, PCWSTR, PWSTR},
 };
 
 pub const OWNED_RULE_GROUP: &str = "ShieldPlus";
@@ -153,32 +161,204 @@ fn unknown_profiles(reason: &str) -> Vec<FirewallProfileStatus> {
     .collect()
 }
 
-/// Lists `ShieldPlus`-owned rules (`Grouping == "ShieldPlus"` and `"ShieldPlus - "` prefix).
+/// Normalizes a Windows Firewall application path.
+/// Returns `None` for empty strings, `"*"`, or `"any"` so COM `SetApplicationName` is omitted
+/// (passing `"*"` directly to `INetFwRule::SetApplicationName` fails with `E_INVALIDARG`).
 #[must_use]
-pub fn list_owned_firewall_rules() -> Vec<FirewallRuleEntry> {
-    let Ok(_com) = ComGuard::init() else {
-        return Vec::new();
+pub fn normalize_firewall_application_path(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "*" || trimmed.eq_ignore_ascii_case("any") {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+/// Validates and normalizes a Windows Firewall port specification (`"443"`, `"80,443"`, `"8000-8080"`).
+///
+/// # Errors
+/// Returns an error if the port specification contains non-port characters or out-of-range numbers.
+pub fn sanitize_firewall_port_spec(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "*" {
+        return Ok(None);
+    }
+    let mut parts = Vec::new();
+    for token in trimmed.split(',') {
+        let item = token.trim();
+        if item.is_empty() {
+            return Err("Empty port token in port list.".to_owned());
+        }
+        if let Some((start_s, end_s)) = item.split_once('-') {
+            let start: u16 = start_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("Invalid port range start '{start_s}'."))?;
+            let end: u16 = end_s
+                .trim()
+                .parse()
+                .map_err(|_| format!("Invalid port range end '{end_s}'."))?;
+            if start == 0 || end == 0 || start > end {
+                return Err(format!("Port range '{item}' must be within 1-65535."));
+            }
+            parts.push(format!("{start}-{end}"));
+        } else {
+            let port: u16 = item
+                .parse()
+                .map_err(|_| format!("Invalid port number '{item}'."))?;
+            if port == 0 {
+                return Err("Port 0 is not valid for a firewall rule.".to_owned());
+            }
+            parts.push(port.to_string());
+        }
+    }
+    Ok(Some(parts.join(",")))
+}
+
+/// Quotes one Windows command-line argument according to `CommandLineToArgvW` rules.
+#[must_use]
+pub fn format_windows_command_arg(arg: &str) -> String {
+    if !arg.is_empty()
+        && !arg
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '"' | '\t' | '\n' | '\r'))
+    {
+        return arg.to_owned();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0_usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..=(backslashes * 2) {
+                out.push('\\');
+            }
+            out.push('"');
+            backslashes = 0;
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+/// Outcome of a Windows native UAC (`ShellExecuteExW` `"runas"`) elevated helper execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElevationOutcome {
+    Succeeded,
+    Cancelled,
+}
+
+/// Runs a known `ShieldPlus` executable directly with Windows UAC elevation (`"runas"`), without any shell.
+///
+/// # Errors
+/// Returns an error if executable launch fails, times out, or exits with a non-zero exit code.
+pub fn run_elevated_executable(
+    exe_path: &Path,
+    args: &[String],
+) -> Result<ElevationOutcome, String> {
+    let verb_w: Vec<u16> = "runas\0".encode_utf16().collect();
+    let file_w: Vec<u16> = exe_path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let joined_params = args
+        .iter()
+        .map(|a| format_windows_command_arg(a))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let params_w: Vec<u16> = joined_params
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: u32::try_from(std::mem::size_of::<SHELLEXECUTEINFOW>()).unwrap_or(0),
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb_w.as_ptr()),
+        lpFile: PCWSTR(file_w.as_ptr()),
+        lpParameters: if joined_params.is_empty() {
+            PCWSTR::null()
+        } else {
+            PCWSTR(params_w.as_ptr())
+        },
+        nShow: 0, // SW_HIDE
+        ..Default::default()
     };
+
+    // SAFETY: `info` points to null-terminated UTF-16 buffers valid for the duration of `ShellExecuteExW`.
+    #[allow(unsafe_code)]
+    let exec_res = unsafe { ShellExecuteExW(&raw mut info) };
+    if let Err(err) = exec_res {
+        // SAFETY: Reads thread-local Win32 error immediately after `ShellExecuteExW`.
+        #[allow(unsafe_code)]
+        let last = unsafe { GetLastError() };
+        if last == ERROR_CANCELLED || err.code() == ERROR_CANCELLED.to_hresult() {
+            return Ok(ElevationOutcome::Cancelled);
+        }
+        return Err(format!("Windows UAC elevation failed: {err}"));
+    }
+
+    let handle = info.hProcess;
+    if handle.is_invalid() {
+        return Ok(ElevationOutcome::Succeeded);
+    }
+    let _guard = OwnedProcessHandle(handle);
+    // SAFETY: `handle` is a valid process handle owned by `_guard`.
+    #[allow(unsafe_code)]
+    let wait = unsafe { WaitForSingleObject(handle, 30_000) };
+    if wait.0 != 0 {
+        return Err("Elevated firewall helper timed out before completing.".to_owned());
+    }
+    let mut exit_code = 1_u32;
+    // SAFETY: Queries exit code from completed process handle.
+    #[allow(unsafe_code)]
+    unsafe {
+        GetExitCodeProcess(handle, &raw mut exit_code)
+            .map_err(|e| format!("Failed reading elevated helper exit code: {e}"))?;
+    }
+    if exit_code == 0 {
+        Ok(ElevationOutcome::Succeeded)
+    } else {
+        Err(format!(
+            "Elevated firewall operation failed with exit code {exit_code}."
+        ))
+    }
+}
+
+/// Lists `ShieldPlus`-owned rules (`Grouping == "ShieldPlus"` and `"ShieldPlus - "` prefix),
+/// surfacing COM availability errors cleanly for reconciliation callers.
+///
+/// # Errors
+/// Returns an error if Windows Firewall COM APIs cannot be queried.
+pub fn list_owned_firewall_rules_checked() -> Result<Vec<FirewallRuleEntry>, String> {
+    let _com = ComGuard::init()?;
     // SAFETY: Creates `NetFwPolicy2` COM instance.
     #[allow(unsafe_code)]
-    let Ok(policy): Result<INetFwPolicy2, _> =
-        (unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) })
-    else {
-        return Vec::new();
-    };
+    let policy: INetFwPolicy2 =
+        unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|e| format!("Windows Firewall API unavailable: {e}"))?;
     // SAFETY: Reads `Rules` collection from valid `INetFwPolicy2`.
     #[allow(unsafe_code)]
-    let Ok(rules) = (unsafe { policy.Rules() }) else {
-        return Vec::new();
-    };
+    let rules = unsafe { policy.Rules() }.map_err(|e| format!("Failed reading rules: {e}"))?;
     // SAFETY: Obtains `IEnumVARIANT` from `INetFwRules::_NewEnum`.
     #[allow(unsafe_code)]
-    let Ok(enum_unk) = (unsafe { rules._NewEnum() }) else {
-        return Vec::new();
-    };
-    let Ok(enum_var): Result<windows::Win32::System::Ole::IEnumVARIANT, _> = enum_unk.cast() else {
-        return Vec::new();
-    };
+    let enum_unk =
+        unsafe { rules._NewEnum() }.map_err(|e| format!("Failed enumerating rules: {e}"))?;
+    let enum_var: windows::Win32::System::Ole::IEnumVARIANT = enum_unk
+        .cast()
+        .map_err(|e| format!("Failed casting rule enumerator: {e}"))?;
 
     let mut owned = Vec::new();
     loop {
@@ -200,7 +380,13 @@ pub fn list_owned_firewall_rules() -> Vec<FirewallRuleEntry> {
             owned.push(entry);
         }
     }
-    owned
+    Ok(owned)
+}
+
+/// Lists `ShieldPlus`-owned rules (`Grouping == "ShieldPlus"` and `"ShieldPlus - "` prefix).
+#[must_use]
+pub fn list_owned_firewall_rules() -> Vec<FirewallRuleEntry> {
+    list_owned_firewall_rules_checked().unwrap_or_default()
 }
 
 /// Applies or updates a ShieldPlus-owned firewall rule in Windows Firewall.
@@ -241,9 +427,9 @@ pub fn apply_owned_firewall_rule(entry: &FirewallRuleEntry) -> Result<(), String
             .map_err(|e| e.to_string())?;
         rule.SetDescription(&BSTR::from("Managed by ShieldPlus firewall policy"))
             .map_err(|e| e.to_string())?;
-        if !entry.application_path.is_empty() {
-            rule.SetApplicationName(&BSTR::from(entry.application_path.as_str()))
-                .map_err(|e| e.to_string())?;
+        if let Some(app_path) = normalize_firewall_application_path(&entry.application_path) {
+            rule.SetApplicationName(&BSTR::from(app_path.as_str()))
+                .map_err(|e| format!("Invalid program path '{app_path}': {e}"))?;
         }
         rule.SetDirection(match entry.direction {
             FirewallDirection::Inbound => NET_FW_RULE_DIR_IN,
@@ -268,11 +454,20 @@ pub fn apply_owned_firewall_rule(entry: &FirewallRuleEntry) -> Result<(), String
             _ => NET_FW_IP_PROTOCOL_ANY.0,
         };
         rule.SetProtocol(proto).map_err(|e| e.to_string())?;
-        if let Some(port) = &entry.port
-            && !port.is_empty()
-            && proto != NET_FW_IP_PROTOCOL_ANY.0
+        if let Some(raw_port) = &entry.port
+            && let Some(port) = sanitize_firewall_port_spec(raw_port)?
         {
-            let _ = rule.SetLocalPorts(&BSTR::from(port.as_str()));
+            if proto == NET_FW_IP_PROTOCOL_ANY.0 {
+                return Err("Specify TCP or UDP protocol when setting a port filter.".to_owned());
+            }
+            match entry.direction {
+                FirewallDirection::Inbound => rule
+                    .SetLocalPorts(&BSTR::from(port.as_str()))
+                    .map_err(|e| format!("Invalid local port '{port}': {e}"))?,
+                FirewallDirection::Outbound => rule
+                    .SetRemotePorts(&BSTR::from(port.as_str()))
+                    .map_err(|e| format!("Invalid remote port '{port}': {e}"))?,
+            }
         }
         rule.SetEnabled(windows::Win32::Foundation::VARIANT_BOOL::from(
             entry.enabled,
@@ -341,11 +536,12 @@ fn extract_owned_rule(rule: &INetFwRule) -> Option<FirewallRuleEntry> {
         if grouping != OWNED_RULE_GROUP || !name.starts_with(OWNED_RULE_PREFIX) {
             return None;
         }
-        let app = rule
+        let raw_app = rule
             .ApplicationName()
             .ok()
             .map(|b| b.to_string())
             .unwrap_or_default();
+        let app = normalize_firewall_application_path(&raw_app).unwrap_or_else(|| "*".to_owned());
         let dir = match rule.Direction().ok() {
             Some(d) if d == NET_FW_RULE_DIR_IN => FirewallDirection::Inbound,
             _ => FirewallDirection::Outbound,
@@ -365,11 +561,20 @@ fn extract_owned_rule(rule: &INetFwRule) -> Option<FirewallRuleEntry> {
             Some(p) if p == NET_FW_IP_PROTOCOL_UDP.0 => "UDP".to_owned(),
             _ => "ANY".to_owned(),
         };
-        let port = rule
+        let local_port = rule
             .LocalPorts()
             .ok()
             .map(|b| b.to_string())
             .filter(|p| !p.is_empty() && p != "*");
+        let remote_port = rule
+            .RemotePorts()
+            .ok()
+            .map(|b| b.to_string())
+            .filter(|p| !p.is_empty() && p != "*");
+        let port = match dir {
+            FirewallDirection::Outbound => remote_port.or(local_port),
+            FirewallDirection::Inbound => local_port.or(remote_port),
+        };
         let enabled = rule
             .Enabled()
             .is_ok_and(windows::Win32::Foundation::VARIANT_BOOL::as_bool);

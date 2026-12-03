@@ -69,6 +69,8 @@ pub struct RuntimeStatus {
     pub firewall_active: Option<bool>,
     #[serde(default)]
     pub resource_profile: super::protection::ResourceProfile,
+    #[serde(default)]
+    pub service_version: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

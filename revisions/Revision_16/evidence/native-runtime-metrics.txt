@@ -1,0 +1,17 @@
+HostOS: Microsoft Windows NT 10.0.26300.0
+Timestamp: 2026-12-03T11:58:55.0883993+07:00
+ServiceVersion: 0.1.0-alpha.4
+IdleWorkingSetMiB: 21.12
+PeakWorkingSetMiB: 26.98
+LatencyGetRuntimeStatusMs: 193
+LatencyGetNetworkOverviewMs: 49
+FirewallProfilesCount: 3
+ActiveConnectionsCount: 128
+DnsBlockedDomainsCount: 16
+DuplicateScanFocusIdempotent: true (scan-6f2abf81-8292-4028-ad4e-f4b59044bb38 == scan-6f2abf81-8292-4028-ad4e-f4b59044bb38, distinct B=scan-26fcf0d6-5cbf-4ef9-9d41-399cb90ee634)
+Start3RequestsDispatchMs: 4
+MaxConcurrentActiveScansObserved: 2
+DualConcurrentScanCompletionMs: 17699
+CompletedHistoryEntries: 2
+LiveOllamaGemma4e2bFirstMs: 21299 (reply=OK)
+LiveOllamaGemma4e2bWarmMs: 88 (reply=OK)

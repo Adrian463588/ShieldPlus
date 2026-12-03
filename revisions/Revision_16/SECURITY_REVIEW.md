@@ -1,0 +1,6 @@
+# Revision 16 — Security Review (`v0.1.0-alpha.4`)
+
+1. **Named Pipe Authorization Preserved**: `crates/shieldplus-service/src/auth.rs` remains unchanged; non-admin named-pipe callers are still denied `ApplyFirewallRule`, `DeleteFirewallRule`, `RollbackFirewallRules`, and `SetDnsProtection { apply_hosts_sinkhole: true }` (`non_admin_authorization_blocks_privileged_actions_and_versions_match` passed).
+2. **Non-Shell Native UAC Helper**: `run_elevated_executable` calls `ShellExecuteExW("runas")` directly on the sibling `shieldplus-service.exe` binary (zero `cmd.exe` / PowerShell). Every flag (`--name`, `--app`, `--direction`, `--action`, `--profile`, `--protocol`, `--port`, `--enabled`, `--domains`) is strictly validated, rejects control characters/newlines/invalid ports/unsafe hosts domains, and only modifies `"ShieldPlus - "` rules (`Grouping == "ShieldPlus"`) or the delimited `# >>> SHIELDPLUS DNS SINKHOLE START` block.
+3. **Loopback-Only AI & Confirmation Gates**: `resolve_loopback_endpoint` continues blocking all non-loopback hosts, and `enforce_execution_policy` enforces interactive confirmation for mutating AI intents; newly added `GetNetworkOverview` and `GetUpdateStatus` are strictly read-only.
+4. **OS Security Preserved**: Microsoft Defender, UAC, Secure Boot, HVCI, and built-in Windows Firewall defaults remain untouched.

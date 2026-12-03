@@ -78,6 +78,7 @@ export type RuntimeStatus = {
   usbProtectionReady: boolean;
   firewallActive: boolean | null;
   resourceProfile: ResourceProfile;
+  serviceVersion?: string | null;
 };
 
 export type ScanRequest = {
@@ -630,6 +631,8 @@ export type AssistantActionKind =
   | 'approveIntegrityBaseline'
   | 'checkIntegrityBaselines'
   | 'getProtectionOverview'
+  | 'getNetworkOverview'
+  | 'getUpdateStatus'
   | 'getLastScan'
   | 'getStorageAnalysis'
   | 'getHardwareMetrics'

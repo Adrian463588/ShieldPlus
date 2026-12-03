@@ -7,6 +7,7 @@ import {
   type AssistantActionResult,
   type AssistantIntentProposal,
   type AssistantStreamEvent,
+  type OllamaModelInfo,
 } from '../api';
 import type { NavId } from '../screens';
 
@@ -25,16 +26,16 @@ type ChatMessage = {
 
 const QUICK_CHIPS_EN = [
   { label: 'Quick scan', prompt: 'Run a quick scan' },
+  { label: 'Firewall status', prompt: 'Check firewall status' },
   { label: 'Cleanup preview', prompt: 'Preview cleanup for temporary files' },
   { label: 'Hardware health', prompt: 'Check hardware CPU, RAM, and GPU status' },
-  { label: 'Windows updates', prompt: 'Check Windows updates' },
 ];
 
 const QUICK_CHIPS_ID = [
   { label: 'Pindai cepat', prompt: 'Jalankan pindai cepat sekarang' },
+  { label: 'Status firewall', prompt: 'Periksa status firewall' },
   { label: 'Pratinjau bersih', prompt: 'Periksa pembersihan file sementara' },
   { label: 'Kesehatan hardware', prompt: 'Periksa status perangkat keras CPU, RAM, dan GPU' },
-  { label: 'Pembaruan Windows', prompt: 'Periksa pembaruan Windows' },
 ];
 
 function routeForAction(kind: AssistantIntentProposal['kind']): { nav: NavId; tab?: string } | null {
@@ -46,7 +47,10 @@ function routeForAction(kind: AssistantIntentProposal['kind']): { nav: NavId; ta
     case 'getLastScan':
       return { nav: 'scan', tab: 'run' };
     case 'runFreshclamUpdate':
+    case 'getUpdateStatus':
       return { nav: 'scan', tab: 'updates' };
+    case 'getNetworkOverview':
+      return { nav: 'firewall', tab: 'rules' };
     case 'previewCleanup':
     case 'executeCleanup':
     case 'emptyRecycleBin':
@@ -75,15 +79,21 @@ function routeForAction(kind: AssistantIntentProposal['kind']): { nav: NavId; ta
 export function AssistantDock({
   language,
   selectedModel,
+  availableModels = [],
   allowCloud,
   ollamaHealthy,
+  onSelectModel,
+  onRefreshOllama,
   onNavigate,
   onRefreshStatus,
 }: {
   language: 'en' | 'id';
   selectedModel: string | null;
+  availableModels?: OllamaModelInfo[];
   allowCloud: boolean;
   ollamaHealthy: boolean;
+  onSelectModel?: (model: string) => void;
+  onRefreshOllama?: () => void;
   onNavigate: (nav: NavId, tab?: string) => void;
   onRefreshStatus: () => void;
 }) {
@@ -94,12 +104,20 @@ export function AssistantDock({
   const [error, setError] = useState<string | null>(null);
   const launcherRef = useRef<HTMLButtonElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const logRef = useRef<HTMLDivElement | null>(null);
   const msgCounterRef = useRef(0);
 
   const chips = language === 'id' ? QUICK_CHIPS_ID : QUICK_CHIPS_EN;
 
   useEffect(() => {
+    if (logRef.current) {
+      logRef.current.scrollTop = logRef.current.scrollHeight;
+    }
+  }, [messages, streaming]);
+
+  useEffect(() => {
     if (!open) return;
+    if (onRefreshOllama) onRefreshOllama();
     inputRef.current?.focus();
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
@@ -109,7 +127,7 @@ export function AssistantDock({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
+  }, [open, onRefreshOllama]);
 
   const sendPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
@@ -124,7 +142,9 @@ export function AssistantDock({
     setMessages((prev) => [...prev, userMsg, { id: assistantId, role: 'assistant', text: '' }]);
     setStreaming(true);
 
+    let receivedDelta = false;
     const handleStream = (ev: AssistantStreamEvent) => {
+      if (ev.tokenDelta) receivedDelta = true;
       setMessages((prev) =>
         prev.map((item) =>
           item.id === assistantId
@@ -155,6 +175,22 @@ export function AssistantDock({
         },
         handleStream,
       );
+      setMessages((prev) =>
+        prev.map((item) =>
+          item.id === assistantId
+            ? {
+                ...item,
+                text: item.text || (!receivedDelta && doneEvent.tokenDelta ? doneEvent.tokenDelta : item.text),
+                proposal: doneEvent.proposedAction ?? item.proposal,
+                fallbackNotice: doneEvent.fallbackNotice ?? item.fallbackNotice,
+                policyBlockedReason: doneEvent.policyBlockedReason ?? item.policyBlockedReason,
+                usedModel: doneEvent.usedModel ?? item.usedModel,
+                usedCloud: doneEvent.usedCloud,
+                latencyMs: doneEvent.latencyMs ?? item.latencyMs,
+              }
+            : item,
+        ),
+      );
       if (
         doneEvent.proposedAction &&
         !doneEvent.proposedAction.requiresConfirmation &&
@@ -165,11 +201,18 @@ export function AssistantDock({
           doneEvent.usedCloud,
         );
         setMessages((prev) =>
-          prev.map((item) => (item.id === assistantId ? { ...item, executionResult: execRes } : item)),
+          prev.map((item) =>
+            item.id === assistantId
+              ? { ...item, text: item.text || execRes.summary, executionResult: execRes }
+              : item,
+          ),
         );
         onRefreshStatus();
       }
     } catch (reason) {
+      if (!receivedDelta) {
+        setMessages((prev) => prev.filter((item) => item.id !== assistantId));
+      }
       setError(readableApiError(reason, language === 'id' ? 'Asisten AI gagal merespons.' : 'Assistant failed to respond.'));
     } finally {
       setStreaming(false);
@@ -222,17 +265,43 @@ export function AssistantDock({
           aria-label={language === 'id' ? 'Asisten ShieldPlus' : 'ShieldPlus Assistant'}
         >
           <div className="assistant-drawer-header">
-            <div>
+            <div style={{ minWidth: 0, flex: 1 }}>
               <strong>{language === 'id' ? 'Asisten ShieldPlus' : 'ShieldPlus Assistant'}</strong>
               <p className="assistant-subtitle">
                 {ollamaHealthy
                   ? `${selectedModel ?? 'gemma4:e2b'}${allowCloud ? ' · Cloud enabled (chat-only)' : ' · Local'}`
                   : language === 'id'
-                    ? 'Mode aman offline (tanpa Ollama)'
+                    ? 'Mode aman offline (Ollama tidak aktif)'
                     : 'Safe local intent matching (Ollama off)'}
               </p>
+              {ollamaHealthy && availableModels.length > 0 && onSelectModel ? (
+                <select
+                  aria-label={language === 'id' ? 'Pilih model AI' : 'Select AI model'}
+                  className="select"
+                  style={{ marginTop: 6, padding: '4px 8px', fontSize: 12 }}
+                  value={selectedModel ?? availableModels[0].name}
+                  disabled={streaming}
+                  onChange={(e) => onSelectModel(e.target.value)}
+                >
+                  {availableModels.map((m) => (
+                    <option key={m.name} value={m.name}>
+                      {m.name}{m.isCloud ? ' (cloud)' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
             </div>
             <div className="row-actions">
+              {onRefreshOllama ? (
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  title={language === 'id' ? 'Deteksi ulang Ollama' : 'Refresh Ollama status'}
+                  onClick={() => onRefreshOllama()}
+                >
+                  ↻
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="btn btn-compact"
@@ -257,7 +326,7 @@ export function AssistantDock({
             </div>
           </div>
 
-          <div className="assistant-messages" role="log" aria-live="polite">
+          <div ref={logRef} className="assistant-messages" role="log" aria-live="polite">
             {messages.length === 0 ? (
               <div className="assistant-empty">
                 <p>

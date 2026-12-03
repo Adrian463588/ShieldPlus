@@ -4,6 +4,7 @@ import {
   applyFirewallRule,
   deleteFirewallRule,
   getNetworkOverview,
+  pickScanTargets,
   readableApiError,
   removeDnsRule,
   rollbackFirewallRules,
@@ -11,6 +12,7 @@ import {
   type FirewallAction,
   type FirewallDirection,
   type FirewallProfile,
+  type FirewallRuleEntry,
   type NetworkOverview,
 } from '../api';
 
@@ -26,6 +28,7 @@ export function FirewallView({
   const tab = activeTab ?? 'rules';
   const [data, setData] = useState<NetworkOverview | null>(null);
   const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -34,6 +37,8 @@ export function FirewallView({
   const [direction, setDirection] = useState<FirewallDirection>('outbound');
   const [action, setAction] = useState<FirewallAction>('block');
   const [profile, setProfile] = useState<FirewallProfile>('all');
+  const [protocol, setProtocol] = useState<'ANY' | 'TCP' | 'UDP'>('ANY');
+  const [port, setPort] = useState('');
   const [dnsDomain, setDnsDomain] = useState('');
   const [dnsAction, setDnsAction] = useState<'block' | 'allow'>('block');
 
@@ -125,24 +130,33 @@ export function FirewallView({
             onSubmit={async (e) => {
               e.preventDefault();
               setError(null);
+              setNotice(null);
+              if (!ruleName.trim()) {
+                setError('Enter a rule name first.');
+                return;
+              }
+              setBusy(true);
               try {
                 await applyFirewallRule({
                   id: null,
-                  name: ruleName,
-                  applicationPath: appPath,
+                  name: ruleName.trim(),
+                  applicationPath: appPath.trim() || '*',
                   direction,
                   action,
                   profile,
-                  protocol: 'ANY',
-                  port: null,
+                  protocol,
+                  port: protocol === 'ANY' ? null : (port.trim() || null),
                   enabled: true,
                   expectedRevision: null,
                 });
                 setRuleName('');
+                setPort('');
                 setNotice('Applied Windows Firewall rule under ShieldPlus namespace.');
                 await reload();
               } catch (reason) {
-                setError(readableApiError(reason, 'Failed applying firewall rule (requires Administrator).'));
+                setError(readableApiError(reason, 'Failed applying firewall rule.'));
+              } finally {
+                setBusy(false);
               }
             }}
           >
@@ -158,12 +172,30 @@ export function FirewallView({
             </div>
             <div className="field">
               <label htmlFor="fw-app">Program path or *</label>
-              <input
-                id="fw-app"
-                className="input"
-                value={appPath}
-                onChange={(e) => setAppPath(e.target.value)}
-              />
+              <div className="row-actions" style={{ gap: 6 }}>
+                <input
+                  id="fw-app"
+                  className="input"
+                  value={appPath}
+                  onChange={(e) => setAppPath(e.target.value)}
+                  placeholder="* or C:\Path\To\app.exe"
+                />
+                <button
+                  type="button"
+                  className="btn btn-compact"
+                  disabled={busy}
+                  onClick={async () => {
+                    try {
+                      const picked = await pickScanTargets('files');
+                      if (picked.length > 0) setAppPath(picked[0]);
+                    } catch {
+                      /* user cancelled dialog */
+                    }
+                  }}
+                >
+                  Browse
+                </button>
+              </div>
             </div>
             <div className="field">
               <label htmlFor="fw-dir">Direction</label>
@@ -188,27 +220,64 @@ export function FirewallView({
                 <option value="public">Public</option>
               </select>
             </div>
-            <button type="submit" className="btn btn-primary">Apply rule</button>
+            <div className="field">
+              <label htmlFor="fw-proto">Protocol</label>
+              <select
+                id="fw-proto"
+                className="select"
+                value={protocol}
+                onChange={(e) => {
+                  const next = e.target.value as 'ANY' | 'TCP' | 'UDP';
+                  setProtocol(next);
+                  if (next === 'ANY') setPort('');
+                }}
+              >
+                <option value="ANY">Any protocol</option>
+                <option value="TCP">TCP</option>
+                <option value="UDP">UDP</option>
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="fw-port">{direction === 'outbound' ? 'Remote port (optional)' : 'Local port (optional)'}</label>
+              <input
+                id="fw-port"
+                className="input"
+                value={port}
+                disabled={protocol === 'ANY'}
+                onChange={(e) => setPort(e.target.value)}
+                placeholder={protocol === 'ANY' ? 'Select TCP or UDP' : '443 or 80,443'}
+              />
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              {busy ? 'Applying...' : 'Apply rule'}
+            </button>
           </form>
 
           <section className="surface-panel">
             <div className="panel-header">
               <div>
                 <h2 className="panel-title">ShieldPlus-owned Windows Firewall rules</h2>
-                <p className="muted-note">Built-in and third-party Windows Firewall policies remain untouched.</p>
+                <p className="muted-note">
+                  Built-in Windows Firewall policies remain untouched. Applying or removing rules prompts Windows UAC when running in standard user mode.
+                </p>
               </div>
               {data.rules.length > 0 ? (
                 <button
                   type="button"
                   className="btn btn-compact btn-danger"
+                  disabled={busy}
                   onClick={async () => {
                     setError(null);
+                    setNotice(null);
+                    setBusy(true);
                     try {
                       await rollbackFirewallRules();
                       setNotice('Removed all ShieldPlus-created firewall rules.');
                       await reload();
                     } catch (reason) {
                       setError(readableApiError(reason, 'Unable to roll back firewall rules.'));
+                    } finally {
+                      setBusy(false);
                     }
                   }}
                 >
@@ -225,36 +294,83 @@ export function FirewallView({
                     <tr>
                       <th>Rule</th>
                       <th>Program</th>
-                      <th>Direction</th>
+                      <th>Direction / Protocol</th>
                       <th>Action</th>
-                      <th>Windows state</th>
-                      <th>Remove</th>
+                      <th>State</th>
+                      <th>Controls</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.rules.map((r) => (
+                    {data.rules.map((r: FirewallRuleEntry) => (
                       <tr key={r.id}>
                         <td>{r.name}</td>
-                        <td><code>{r.applicationPath}</code></td>
-                        <td>{r.direction}</td>
-                        <td>{r.action}</td>
-                        <td>{r.appliedInWindows ? 'Applied' : 'Pending'}</td>
+                        <td><code>{r.applicationPath || '*'}</code></td>
                         <td>
-                          <button
-                            type="button"
-                            className="btn btn-compact btn-danger"
-                            onClick={async () => {
-                              setError(null);
-                              try {
-                                await deleteFirewallRule(r.id, r.revision);
-                                await reload();
-                              } catch (reason) {
-                                setError(readableApiError(reason, 'Unable to remove rule.'));
-                              }
-                            }}
-                          >
-                            Delete
-                          </button>
+                          {r.direction} · {r.protocol}
+                          {r.port ? `:${r.port}` : ''}
+                        </td>
+                        <td>{r.action}</td>
+                        <td>
+                          <span className={`badge ${r.enabled && r.appliedInWindows ? 'badge-healthy' : 'badge-neutral'}`}>
+                            {!r.appliedInWindows ? 'Pending' : r.enabled ? 'Enabled' : 'Disabled'}
+                          </span>
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="btn btn-compact"
+                              disabled={busy}
+                              onClick={async () => {
+                                setError(null);
+                                setNotice(null);
+                                setBusy(true);
+                                try {
+                                  await applyFirewallRule({
+                                    id: r.id,
+                                    name: r.name,
+                                    applicationPath: r.applicationPath || '*',
+                                    direction: r.direction,
+                                    action: r.action,
+                                    profile: r.profile,
+                                    protocol: r.protocol,
+                                    port: r.port,
+                                    enabled: !r.enabled,
+                                    expectedRevision: r.revision,
+                                  });
+                                  setNotice(`${r.enabled ? 'Disabled' : 'Enabled'} firewall rule "${r.name}".`);
+                                  await reload();
+                                } catch (reason) {
+                                  setError(readableApiError(reason, 'Unable to toggle rule.'));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {r.enabled ? 'Disable' : 'Enable'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-compact btn-danger"
+                              disabled={busy}
+                              onClick={async () => {
+                                setError(null);
+                                setNotice(null);
+                                setBusy(true);
+                                try {
+                                  await deleteFirewallRule(r.id, r.revision);
+                                  setNotice(`Removed firewall rule "${r.name}".`);
+                                  await reload();
+                                } catch (reason) {
+                                  setError(readableApiError(reason, 'Unable to remove rule.'));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -286,6 +402,7 @@ export function FirewallView({
                   <th>Local address</th>
                   <th>Remote address</th>
                   <th>State</th>
+                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -298,6 +415,28 @@ export function FirewallView({
                     <td><code>{c.localAddr}:{c.localPort}</code></td>
                     <td>{c.remoteAddr ? <code>{c.remoteAddr}:{c.remotePort ?? 0}</code> : '—'}</td>
                     <td>{c.state}</td>
+                    <td>
+                      {c.processPath ? (
+                        <button
+                          type="button"
+                          className="btn btn-compact"
+                          onClick={() => {
+                            setRuleName(`Block ${c.processName}`);
+                            setAppPath(c.processPath ?? '*');
+                            setDirection('outbound');
+                            setAction('block');
+                            setProtocol('ANY');
+                            setPort('');
+                            setNotice(`Prepared outbound block rule for ${c.processName}. Review and click Apply rule.`);
+                            onTabChange('rules');
+                          }}
+                        >
+                          Block app
+                        </button>
+                      ) : (
+                        <span className="muted-note">—</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>

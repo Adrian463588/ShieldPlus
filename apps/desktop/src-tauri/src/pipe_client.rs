@@ -64,18 +64,21 @@ pub fn read_scm_status() -> ScmStatus {
 
 #[must_use]
 pub fn user_session_pipe_name() -> String {
+    let sanitize = |raw: &str| -> String {
+        raw.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
     let sid = current_process_user_sid().unwrap_or_else(|_| "unknown".to_owned());
-    let sanitized: String = sid
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!(r"\\.\pipe\ShieldPlusUser-{sanitized}")
+    let sanitized_sid = sanitize(&sid);
+    let sanitized_ver = sanitize(env!("CARGO_PKG_VERSION"));
+    format!(r"\\.\pipe\ShieldPlusUser-{sanitized_sid}-v{sanitized_ver}")
 }
 
 /// Sends an IPC operation over the active SCM or per-user local-session pipe.
@@ -85,7 +88,7 @@ pub fn user_session_pipe_name() -> String {
 pub fn call_service(op: &ServiceOperation, timeout: Duration) -> Result<ServiceReply, ApiError> {
     let user_pipe = user_session_pipe_name();
     let candidates: Vec<&str> = if read_scm_status() == ScmStatus::Running {
-        vec![SCM_PIPE_NAME, user_pipe.as_str()]
+        vec![user_pipe.as_str(), SCM_PIPE_NAME]
     } else {
         vec![user_pipe.as_str()]
     };
@@ -205,19 +208,19 @@ pub fn disconnected_runtime_status() -> RuntimeStatus {
         usb_protection_ready: false,
         firewall_active: None,
         resource_profile: ResourceProfile::Balanced,
+        service_version: None,
     }
 }
 
-/// Spawns `shieldplus-service.exe --local-session` detached and waits for its named pipe.
+/// Spawns `shieldplus-service.exe --local-session` detached and waits for its version-matched named pipe.
 ///
 /// # Errors
 /// Returns `ApiError` if the sidecar executable cannot be located or fails to bind its pipe.
 pub fn start_local_session_service() -> Result<u32, ApiError> {
-    if call_service(
+    if let Ok(ServiceReply::RuntimeStatus(status)) = call_service(
         &ServiceOperation::GetRuntimeStatus,
-        Duration::from_millis(120),
-    )
-    .is_ok()
+        Duration::from_millis(200),
+    ) && status.service_version.as_deref() == Some(env!("CARGO_PKG_VERSION"))
     {
         return Ok(0);
     }
@@ -264,7 +267,8 @@ pub fn start_local_session_service() -> Result<u32, ApiError> {
     })
 }
 
-fn find_service_executable() -> Option<PathBuf> {
+#[must_use]
+pub fn find_service_executable() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(exe) = env::current_exe()
         && let Some(dir) = exe.parent()

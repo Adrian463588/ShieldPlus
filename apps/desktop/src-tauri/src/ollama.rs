@@ -36,6 +36,7 @@ pub struct ChatStreamParams<'a> {
     pub language: AssistantLanguage,
     pub max_context_tokens: u32,
     pub allow_tools: bool,
+    pub disable_thinking: bool,
     pub recent_turns: &'a [AssistantTurn],
     pub cancel: &'a Arc<AtomicBool>,
 }
@@ -66,6 +67,8 @@ struct TagEntry {
     remote_host: Option<String>,
     #[serde(default)]
     details: Option<TagDetails>,
+    #[serde(default)]
+    capabilities: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,6 +197,19 @@ fn build_loopback_client(timeout: Duration) -> Result<reqwest::Client, ApiError>
         })
 }
 
+fn build_stream_client(read_timeout: Duration) -> Result<reqwest::Client, ApiError> {
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(Policy::none())
+        .connect_timeout(Duration::from_secs(3))
+        .read_timeout(read_timeout)
+        .build()
+        .map_err(|e| ApiError {
+            code: ApiErrorCode::Internal,
+            message: format!("Failed constructing local streaming HTTP client: {e}"),
+        })
+}
+
 #[must_use]
 fn find_ollama_binary() -> Option<String> {
     if let Some(paths) = env::var_os("PATH") {
@@ -252,6 +268,12 @@ pub async fn discover_ollama_at(endpoint: &str, cloud_enabled: bool) -> OllamaDi
         .iter()
         .find(|n| local_models.iter().any(|m| &m.name == *n))
         .cloned()
+        .or_else(|| {
+            local_models
+                .iter()
+                .find(|m| m.name == recommended)
+                .map(|m| m.name.clone())
+        })
         .or_else(|| local_models.first().map(|m| m.name.clone()));
     let cloud_state = if cloud_enabled {
         OllamaCloudState::EnabledUnverified
@@ -314,7 +336,9 @@ async fn collect_ollama_models(
         let is_cloud = tag.remote_host.is_some()
             || tag.name.ends_with(":cloud")
             || tag.name.contains("-cloud");
-        let capabilities = if !is_cloud && idx < 16 {
+        let capabilities = if !tag.capabilities.is_empty() {
+            tag.capabilities
+        } else if !is_cloud && idx < 16 {
             probe_show_capabilities(client, endpoint, &tag.name).await
         } else {
             Vec::new()
@@ -653,33 +677,55 @@ pub async fn stream_ollama_chat_at(
     mut on_delta: impl FnMut(&str),
 ) -> Result<ChatStreamOutcome, ApiError> {
     let started = Instant::now();
-    let client = build_loopback_client(Duration::from_secs(60))?;
+    let client = build_stream_client(Duration::from_secs(90))?;
     let clamped_ctx = params.max_context_tokens.clamp(2048, 4096);
     let messages =
         format_recent_messages(params.recent_turns, params.user_message, params.language);
 
-    let mut body = serde_json::json!({
-        "model": params.model,
-        "stream": true,
-        "messages": messages,
-        "options": {
-            "num_ctx": clamped_ctx,
-            "temperature": 0.2
+    let build_body = |use_tools: bool, disable_think: bool| {
+        let mut body = serde_json::json!({
+            "model": params.model,
+            "stream": true,
+            "messages": messages,
+            "options": {
+                "num_ctx": clamped_ctx,
+                "temperature": 0.2
+            }
+        });
+        if use_tools {
+            body["tools"] = propose_action_tool_schema();
         }
-    });
-    if params.allow_tools {
-        body["tools"] = propose_action_tool_schema();
-    }
+        if disable_think {
+            body["think"] = serde_json::Value::Bool(false);
+        }
+        body
+    };
 
+    let url = format!("{}/api/chat", params.endpoint);
     let mut resp = client
-        .post(format!("{}/api/chat", params.endpoint))
-        .json(&body)
+        .post(&url)
+        .json(&build_body(params.allow_tools, params.disable_thinking))
         .send()
         .await
         .map_err(|e| ApiError {
             code: ApiErrorCode::EngineUnavailable,
             message: format!("Ollama chat connection failed: {e}"),
         })?;
+
+    // Automatic safe fallback when a model/server rejects optional `tools` or `think` fields with HTTP 400.
+    if resp.status().as_u16() == 400 && (params.allow_tools || params.disable_thinking) {
+        let _ = resp.text().await;
+        resp = client
+            .post(&url)
+            .json(&build_body(false, false))
+            .send()
+            .await
+            .map_err(|e| ApiError {
+                code: ApiErrorCode::EngineUnavailable,
+                message: format!("Ollama fallback chat connection failed: {e}"),
+            })?;
+    }
+
     if !resp.status().is_success() {
         let code = resp.status().as_u16();
         let detail = resp.text().await.unwrap_or_default();

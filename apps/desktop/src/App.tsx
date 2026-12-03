@@ -12,6 +12,7 @@ import {
   startScanJob,
   takePendingScanTarget,
   type NotificationItem,
+  type OllamaModelInfo,
   type RuntimeStatus,
   type ScanMode,
   type ScanProgress,
@@ -85,6 +86,7 @@ export function App() {
     }
   });
   const [ollamaHealthy, setOllamaHealthy] = useState(false);
+  const [ollamaModels, setOllamaModels] = useState<OllamaModelInfo[]>([]);
 
   const handleAiConfigChange = useCallback((model: string | null, nextCloud: boolean) => {
     setAiModel(model);
@@ -96,6 +98,24 @@ export function App() {
       /* ignore storage errors */
     }
   }, []);
+
+  const refreshOllamaState = useCallback(async () => {
+    if (!isDesktopRuntime) return;
+    try {
+      const ol = await ollamaDiscover(allowCloud);
+      setOllamaHealthy(ol.installState === 'healthy');
+      const allModels = allowCloud ? [...ol.localModels, ...ol.cloudModels] : ol.localModels;
+      setOllamaModels(allModels);
+      const savedStillValid = aiModel && allModels.some((m) => m.name === aiModel);
+      if (!savedStillValid) {
+        const nextModel = ol.activeModel ?? ol.recommendedDefaultModel;
+        if (nextModel) setAiModel(nextModel);
+      }
+    } catch {
+      setOllamaHealthy(false);
+      setOllamaModels([]);
+    }
+  }, [isDesktopRuntime, allowCloud, aiModel]);
 
   const connected =
     isDesktopRuntime &&
@@ -113,12 +133,7 @@ export function App() {
     try {
       const status = await getRuntimeStatus();
       setRuntimeStatus(status);
-      void ollamaDiscover(allowCloud)
-        .then((ol) => {
-          setOllamaHealthy(ol.installState === 'healthy');
-          if (!aiModel && ol.activeModel) setAiModel(ol.activeModel);
-        })
-        .catch(() => setOllamaHealthy(false));
+      void refreshOllamaState();
       if (
         status.serviceConnection === 'scmRunning' ||
         status.serviceConnection === 'localSession'
@@ -135,7 +150,7 @@ export function App() {
     } catch (reason) {
       setGlobalError(readableApiError(reason, 'Unable to reach desktop service status.'));
     }
-  }, [isDesktopRuntime, allowCloud, aiModel]);
+  }, [isDesktopRuntime, refreshOllamaState]);
 
   useEffect(() => {
     const sync = () => setRoute(resolveRouteFromHash(window.location.hash));
@@ -165,17 +180,59 @@ export function App() {
   useEffect(() => {
     if (!isDesktopRuntime) return;
     let cancelled = false;
-    void getRuntimeStatus()
-      .then((status) => {
+    void ollamaDiscover(allowCloud)
+      .then((ol) => {
         if (cancelled) return;
-        setRuntimeStatus(status);
+        setOllamaHealthy(ol.installState === 'healthy');
+        const allModels = allowCloud ? [...ol.localModels, ...ol.cloudModels] : ol.localModels;
+        setOllamaModels(allModels);
+        setAiModel((prev) => {
+          if (prev && allModels.some((m) => m.name === prev)) return prev;
+          return ol.activeModel ?? ol.recommendedDefaultModel ?? prev;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOllamaHealthy(false);
+          setOllamaModels([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isDesktopRuntime, allowCloud]);
+
+  useEffect(() => {
+    if (!isDesktopRuntime) return;
+    let cancelled = false;
+    const hydrateConnected = (status: RuntimeStatus) => {
+      if (cancelled) return;
+      setRuntimeStatus(status);
+      if (
+        status.serviceConnection === 'scmRunning' ||
+        status.serviceConnection === 'localSession'
+      ) {
+        void getLastScan().then((last) => { if (!cancelled) setLastScan(last); }).catch(() => {});
+        void getActiveScans().then((list) => { if (!cancelled) setActiveScans(list); }).catch(() => {});
+        void listNotifications().then((ntfs) => { if (!cancelled) setNotifications(ntfs); }).catch(() => {});
+      }
+    };
+    void getRuntimeStatus()
+      .then(async (status) => {
+        if (cancelled) return;
         if (
           status.serviceConnection === 'scmRunning' ||
           status.serviceConnection === 'localSession'
         ) {
-          void getLastScan().then((last) => { if (!cancelled) setLastScan(last); }).catch(() => {});
-          void getActiveScans().then((list) => { if (!cancelled) setActiveScans(list); }).catch(() => {});
-          void listNotifications().then((ntfs) => { if (!cancelled) setNotifications(ntfs); }).catch(() => {});
+          hydrateConnected(status);
+          return;
+        }
+        setRuntimeStatus(status);
+        try {
+          const started = await startLocalSession();
+          hydrateConnected(started);
+        } catch {
+          /* user can retry manually from Dashboard */
         }
       })
       .catch((reason: unknown) => {
@@ -450,8 +507,11 @@ export function App() {
       <AssistantDock
         language={language}
         selectedModel={aiModel}
+        availableModels={ollamaModels}
         allowCloud={allowCloud}
         ollamaHealthy={ollamaHealthy}
+        onSelectModel={(model) => handleAiConfigChange(model, allowCloud)}
+        onRefreshOllama={() => void refreshOllamaState()}
         onNavigate={navigate}
         onRefreshStatus={() => void refreshBackend()}
       />

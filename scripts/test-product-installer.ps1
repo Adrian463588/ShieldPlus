@@ -81,7 +81,7 @@ try {
     Write-Host 'Sprint 7 baseline install verified.'
 
     Invoke-SilentExe $candidate -Setup
-    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.3'
+    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.4'
     Write-Host 'In-place candidate upgrade verified.'
 
     Invoke-SilentExe $uninstaller
@@ -93,7 +93,7 @@ try {
     Invoke-SilentExe $uninstaller
     Assert-Removed
     Invoke-SilentExe $candidate -Setup
-    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.3'
+    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.4'
     Write-Host 'Clean candidate install verified.'
     Invoke-SilentExe $uninstaller
     Assert-Removed

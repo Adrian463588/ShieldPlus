@@ -260,6 +260,7 @@ fn classify_mutating_intent(
     None
 }
 
+#[allow(clippy::too_many_lines)]
 fn classify_query_intent(
     raw: &str,
     lower: &str,
@@ -333,6 +334,36 @@ fn classify_query_intent(
                 lang,
                 "List installed Windows software with publishers",
                 "Tampilkan aplikasi Windows terinstal beserta penerbit",
+            ),
+        ));
+    }
+    if lower.contains("firewall")
+        || lower.contains("jaringan")
+        || lower.contains("network")
+        || lower.contains("koneksi")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::GetNetworkOverview,
+            msg(
+                lang,
+                "Check Windows Firewall profiles, ShieldPlus rules, and DNS protection",
+                "Periksa profil Windows Firewall, aturan ShieldPlus, dan proteksi DNS",
+            ),
+        ));
+    }
+    if lower.contains("check update")
+        || lower.contains("check for update")
+        || lower.contains("cek update")
+        || lower.contains("cek pembaruan")
+        || lower.contains("update status")
+        || lower.contains("versi terbaru")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::GetUpdateStatus,
+            msg(
+                lang,
+                "Check ShieldPlus application, ClamAV, and YARA update status",
+                "Periksa status pembaruan aplikasi ShieldPlus, ClamAV, dan YARA",
             ),
         ));
     }
@@ -457,7 +488,8 @@ pub fn propose_action_tool_schema() -> serde_json::Value {
                             "startQuickScan", "startFullScan", "startCustomScan", "cancelActiveScan",
                             "runFreshclamUpdate", "checkWindowsUpdates", "previewCleanup",
                             "emptyRecycleBin", "checkIntegrityBaselines",
-                            "getProtectionOverview", "getLastScan", "getStorageAnalysis",
+                            "getProtectionOverview", "getNetworkOverview", "getUpdateStatus",
+                            "getLastScan", "getStorageAnalysis",
                             "getHardwareMetrics", "getStartupItems", "getInstalledSoftware",
                             "getAdvancedSecurityOverview"
                         ]
@@ -495,14 +527,145 @@ pub fn execute_assistant_action(
 
     let (op, label) = map_query_or_mutating_op(req)?;
     let reply = call_service(&op, PIPE_TIMEOUT)?;
+    let summary = format_action_reply_summary(kind, &reply);
     let data = serde_json::to_value(&reply).unwrap_or(serde_json::Value::Null);
     Ok(AssistantActionResult {
         executed: true,
         kind,
-        summary: label.to_owned(),
+        summary: if summary.is_empty() {
+            label.to_owned()
+        } else {
+            summary
+        },
         data,
         error: None,
     })
+}
+
+/// Formats structured `ServiceReply` payloads into concise, human-readable text for chat output.
+#[must_use]
+#[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
+pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceReply) -> String {
+    match reply {
+        ServiceReply::HardwareMetrics(m) => {
+            let used_bytes = m
+                .memory_total_bytes
+                .saturating_sub(m.memory_available_bytes);
+            let used_gb = used_bytes as f64 / 1_073_741_824.0;
+            let total_gb = m.memory_total_bytes as f64 / 1_073_741_824.0;
+            let cpu_text = m
+                .cpu_usage_percent
+                .map_or_else(|| "Unknown".to_owned(), |c| format!("{c}%"));
+            let gpu_text = match (&m.gpu_name, m.gpu_vram_bytes) {
+                (Some(name), Some(vram)) => {
+                    format!("{name} ({:.1} GiB VRAM)", vram as f64 / 1_073_741_824.0)
+                }
+                (Some(name), None) => name.clone(),
+                _ => "No GPU telemetry".to_owned(),
+            };
+            format!(
+                "CPU: {cpu_text} · RAM: {used_gb:.1}/{total_gb:.1} GiB ({}%) · GPU: {gpu_text} · Disks: {}",
+                m.memory_used_percent,
+                m.disks.len()
+            )
+        }
+        ServiceReply::NetworkOverview(ov) => {
+            let profs = ov
+                .profiles
+                .iter()
+                .map(|p| {
+                    let st = match p.enabled {
+                        Some(true) => "On",
+                        Some(false) => "Off",
+                        None => "Unknown",
+                    };
+                    format!("{:?}: {st}", p.profile)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "Firewall ({profs}) · {} ShieldPlus rule(s) · {} active connections · {} blocked domains",
+                ov.rules.len(),
+                ov.connections.len(),
+                ov.dns.blocked_domains_count
+            )
+        }
+        ServiceReply::CleanupPreview(p) => {
+            let mb = p.total_bytes as f64 / 1_048_576.0;
+            format!(
+                "Cleanup analysis ready: {} removable file(s), {mb:.1} MiB reclaimable.",
+                p.candidates.len()
+            )
+        }
+        ServiceReply::MaybeScanReport(Some(r)) => format!(
+            "Latest {:?} scan: {:?} · {} scanned, {} detected, {} quarantined, {} skipped.",
+            r.mode,
+            r.verdict,
+            r.scanned_files,
+            r.detected_files,
+            r.quarantined_files,
+            r.skipped_files
+        ),
+        ServiceReply::MaybeScanReport(None) => "No completed scan report recorded yet.".to_owned(),
+        ServiceReply::ProtectionOverview(ov) => format!(
+            "Real-time monitoring: {} · {} watched folder(s) · {} active behavioral alert(s).",
+            if ov.monitoring.enabled { "On" } else { "Off" },
+            ov.monitoring.watched_paths.len(),
+            ov.behavioral_alerts.len()
+        ),
+        ServiceReply::UpdateStatus(st) => {
+            let up_count = st
+                .channels
+                .iter()
+                .filter(|c| {
+                    c.state == shieldplus_contracts::scan::ChannelCheckState::UpdateAvailable
+                })
+                .count();
+            format!(
+                "ShieldPlus v{} · Overall: {:?} ({} channel(s) checked, {} update(s) available).",
+                st.app_version,
+                st.overall_state,
+                st.channels.len(),
+                up_count
+            )
+        }
+        ServiceReply::WindowsUpdates(w) => format!(
+            "Windows Update check ({}): {} pending update(s).",
+            w.source,
+            w.updates.len()
+        ),
+        ServiceReply::StorageAnalysis(s) => format!(
+            "Storage ({}): {:.2} GiB analyzed across {} top entry(ies).",
+            s.root_path,
+            s.measured_bytes as f64 / 1_073_741_824.0,
+            s.top_entries.len()
+        ),
+        ServiceReply::StartupItems(items) => {
+            let enabled = items.iter().filter(|i| i.enabled).count();
+            format!(
+                "Startup entries: {} total ({} enabled).",
+                items.len(),
+                enabled
+            )
+        }
+        ServiceReply::SoftwareInventory(apps) => {
+            format!(
+                "Installed software inventory: {} application(s) found.",
+                apps.len()
+            )
+        }
+        ServiceReply::AdvancedSecurityOverview(ov) => format!(
+            "Integrity baselines: {} tracked · Canary monitoring: {} · Correlated threats: {}.",
+            ov.baselines.len(),
+            if ov.canary.enabled { "On" } else { "Off" },
+            ov.correlated_threats.len()
+        ),
+        ServiceReply::MaybeScanProgress(Some(p)) => format!(
+            "{:?} scan started (job {}, status: {:?}).",
+            p.mode, p.job_id, p.status
+        ),
+        _ => format!("Action {kind:?} completed."),
+    }
 }
 
 fn map_query_or_mutating_op(
@@ -532,6 +695,13 @@ fn map_readonly_action_to_operation(
             ServiceOperation::GetProtectionOverview,
             "Protection overview retrieved",
         )),
+        AssistantActionKind::GetNetworkOverview => Some((
+            ServiceOperation::GetNetworkOverview,
+            "Firewall & network overview retrieved",
+        )),
+        AssistantActionKind::GetUpdateStatus => {
+            Some((ServiceOperation::GetUpdateStatus, "Update status retrieved"))
+        }
         AssistantActionKind::GetLastScan => {
             Some((ServiceOperation::GetLastScan, "Last scan retrieved"))
         }

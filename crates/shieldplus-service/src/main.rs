@@ -4,6 +4,17 @@ fn main() -> std::process::ExitCode {
     use windows_service::service_dispatcher;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) =
+        shieldplus_service::handlers::network_privacy_ops::run_elevated_cli_helper(&args)
+    {
+        return match result {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("ShieldPlus elevated helper failed: {err}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     if args
         .iter()
         .any(|a| matches!(a.as_str(), "--local-session" | "--pipe-name" | "--data-dir"))

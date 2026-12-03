@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import {
+  applyFirewallRule,
   assistantChat,
   assistantExecuteAction,
   cancelScan,
   checkUpdates,
+  deleteFirewallRule,
   emptyRecycleBin,
   getActiveScans,
   getAdvancedSecurityOverview,
   getHardwareMetrics,
   getLastScan,
+  getNetworkOverview,
   getProtectionOverview,
   getRuntimeStatus,
   getScanHistory,
@@ -20,6 +23,7 @@ import {
   ollamaDiscover,
   pickScanTargets,
   previewCleanupWithOptions,
+  rollbackFirewallRules,
   runAllUpdates,
   startQuickScan,
   startScan,
@@ -170,5 +174,64 @@ describe('typed desktop API', () => {
       version: '0.1.0-alpha.3',
       confirmed: true,
     });
+  });
+
+  it('invokes Sprint 14 firewall protocol/port/UAC commands and read-only firewall/update AI actions', async () => {
+    invokeMock.mockResolvedValue([] as never);
+
+    await getNetworkOverview();
+    await applyFirewallRule({
+      id: null,
+      name: 'Block Telemetry',
+      applicationPath: '*',
+      direction: 'outbound',
+      action: 'block',
+      profile: 'all',
+      protocol: 'TCP',
+      port: '443',
+      enabled: true,
+      expectedRevision: null,
+    });
+    await deleteFirewallRule('fw-1', 1);
+    await rollbackFirewallRules();
+    await assistantExecuteAction(
+      {
+        action: {
+          kind: 'getNetworkOverview',
+          requiresConfirmation: false,
+          blockedInCloudMode: false,
+          targetPaths: [],
+          cleanupOptions: { includeBrowserCache: false, includeRecycleBin: false },
+          cleanupCandidateIds: [],
+          summary: 'Check firewall status',
+        },
+        userConfirmed: false,
+      },
+      false,
+    );
+
+    expect(invokeMock).toHaveBeenCalledWith('get_network_overview');
+    expect(invokeMock).toHaveBeenCalledWith(
+      'apply_firewall_rule',
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          name: 'Block Telemetry',
+          applicationPath: '*',
+          protocol: 'TCP',
+          port: '443',
+        }),
+      }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith('delete_firewall_rule', { id: 'fw-1', expectedRevision: 1 });
+    expect(invokeMock).toHaveBeenCalledWith('rollback_firewall_rules');
+    expect(invokeMock).toHaveBeenCalledWith(
+      'assistant_execute_action',
+      expect.objectContaining({
+        cloudActive: false,
+        request: expect.objectContaining({
+          action: expect.objectContaining({ kind: 'getNetworkOverview' }),
+        }),
+      }),
+    );
   });
 });
