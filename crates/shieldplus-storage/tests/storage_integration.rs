@@ -366,3 +366,52 @@ fn sprint13_v4_update_channel_state_and_extended_scan_report_persist() {
     assert_eq!(latest.quarantined_files, 1);
     assert_eq!(latest.failed_quarantines, 1);
 }
+
+#[test]
+fn smart_cache_bulk_batch_upsert_and_map_lookup() {
+    let store = Storage::open_in_memory().expect("open memory store");
+    let records = vec![
+        SmartCacheRecord {
+            file_identity: "1:101".to_owned(),
+            volume_serial: 1,
+            file_index: 101,
+            size_bytes: 512,
+            modified_unix_seconds: 1_764_000_000,
+            sha256: "aaa".to_owned(),
+            generation_key: "yara=1;clamav=28096;exc=1".to_owned(),
+            verdict: ScanVerdict::Clean,
+        },
+        SmartCacheRecord {
+            file_identity: "1:102".to_owned(),
+            volume_serial: 1,
+            file_index: 102,
+            size_bytes: 256,
+            modified_unix_seconds: 1_764_000_001,
+            sha256: "bbb".to_owned(),
+            generation_key: "yara=1;clamav=28095;exc=1".to_owned(),
+            verdict: ScanVerdict::Clean,
+        },
+        SmartCacheRecord {
+            file_identity: "1:103".to_owned(),
+            volume_serial: 1,
+            file_index: 103,
+            size_bytes: 128,
+            modified_unix_seconds: 1_764_000_002,
+            sha256: "ccc".to_owned(),
+            generation_key: "yara=1;clamav=28096;exc=1".to_owned(),
+            verdict: ScanVerdict::Detected,
+        },
+    ];
+    store
+        .upsert_smart_cache_batch(&records)
+        .expect("batch upsert smart cache");
+
+    let map = store
+        .load_clean_smart_cache_map("yara=1;clamav=28096;exc=1")
+        .expect("load smart cache map");
+    assert_eq!(map.len(), 1);
+    let rec = map.get("1:101").expect("clean record from matching gen");
+    assert_eq!(rec.sha256, "aaa");
+    assert_eq!(rec.size_bytes, 512);
+    assert_eq!(rec.modified_unix_seconds, 1_764_000_000);
+}

@@ -247,11 +247,11 @@ pub fn start_local_session_service() -> Result<u32, ApiError> {
     let pid = child.id();
 
     let user_pipe = user_session_pipe_name();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
         if send_on_pipe(
             &user_pipe,
-            Duration::from_millis(120),
+            Duration::from_millis(200),
             &ServiceOperation::GetRuntimeStatus,
         )
         .is_ok()

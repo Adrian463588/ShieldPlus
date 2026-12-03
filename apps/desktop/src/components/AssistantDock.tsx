@@ -3,6 +3,7 @@ import {
   assistantChat,
   assistantExecuteAction,
   ollamaCancelActive,
+  ollamaWarmModel,
   readableApiError,
   type AssistantActionResult,
   type AssistantIntentProposal,
@@ -106,6 +107,7 @@ export function AssistantDock({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
   const msgCounterRef = useRef(0);
+  const lastWarmedRef = useRef<string | null>(null);
 
   const chips = language === 'id' ? QUICK_CHIPS_ID : QUICK_CHIPS_EN;
 
@@ -114,6 +116,17 @@ export function AssistantDock({
       logRef.current.scrollTop = logRef.current.scrollHeight;
     }
   }, [messages, streaming]);
+
+  useEffect(() => {
+    if (!open || !ollamaHealthy || !selectedModel) return;
+    if (lastWarmedRef.current === selectedModel) return;
+    lastWarmedRef.current = selectedModel;
+    void ollamaWarmModel(selectedModel).catch(() => {
+      if (lastWarmedRef.current === selectedModel) {
+        lastWarmedRef.current = null;
+      }
+    });
+  }, [open, ollamaHealthy, selectedModel]);
 
   useEffect(() => {
     if (!open) return;

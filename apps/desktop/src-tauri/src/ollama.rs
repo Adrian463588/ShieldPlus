@@ -709,6 +709,7 @@ async fn post_chat_attempt(
     let mut body = serde_json::json!({
         "model": model,
         "stream": true,
+        "keep_alive": "10m",
         "messages": messages,
         "options": {
             "num_ctx": clamped_ctx,
@@ -733,6 +734,43 @@ async fn post_chat_attempt(
         })
 }
 
+/// Preloads a local Ollama model into GPU/RAM without generating tokens (`E18-F03`).
+///
+/// # Errors
+/// Returns `ApiError` when the endpoint fails SSRF loopback validation or HTTP fails.
+pub async fn warm_ollama_model_at(endpoint: &str, model: &str) -> Result<(), ApiError> {
+    let trimmed_model = model.trim();
+    if trimmed_model.is_empty()
+        || trimmed_model.ends_with(":cloud")
+        || trimmed_model.ends_with("-cloud")
+    {
+        return Ok(());
+    }
+    let validated = resolve_loopback_endpoint(Some(endpoint))?;
+    let client = build_loopback_client(Duration::from_secs(120))?;
+    let resp = client
+        .post(format!("{validated}/api/chat"))
+        .json(&serde_json::json!({
+            "model": trimmed_model,
+            "stream": false,
+            "keep_alive": "10m",
+            "messages": []
+        }))
+        .send()
+        .await
+        .map_err(|e| ApiError {
+            code: ApiErrorCode::EngineUnavailable,
+            message: format!("Ollama warmup failed: {e}"),
+        })?;
+    if !resp.status().is_success() {
+        return Err(ApiError {
+            code: ApiErrorCode::Internal,
+            message: format!("Ollama warmup returned HTTP {}", resp.status()),
+        });
+    }
+    Ok(())
+}
+
 /// Streams a bounded `POST /api/chat` response with tool-calling support and cancellation (`E10-F05`, `E10-F06`).
 ///
 /// # Errors
@@ -742,7 +780,7 @@ pub async fn stream_ollama_chat_at(
     mut on_delta: impl FnMut(&str),
 ) -> Result<ChatStreamOutcome, ApiError> {
     let started = Instant::now();
-    let client = build_stream_client(Duration::from_secs(90))?;
+    let client = build_stream_client(Duration::from_secs(150))?;
     let clamped_ctx = params.max_context_tokens.clamp(2048, 4096);
     let messages =
         format_recent_messages(params.recent_turns, params.user_message, params.language);

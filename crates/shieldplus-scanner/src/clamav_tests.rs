@@ -1,5 +1,7 @@
 use std::{
     io::Cursor,
+    process::{Command, Stdio},
+    sync::atomic::AtomicBool,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -7,7 +9,7 @@ use shieldplus_contracts::scan::{ScanIssue, ScanIssueKind};
 
 use crate::clamav::{
     ClamAvLine, ClamAvProgress, ScanMetrics, capture_stderr, consume_line, is_signature_fresh,
-    parse_clamav_version, parse_scan_line,
+    parse_clamav_version, parse_scan_line, run_scan_process,
 };
 
 #[test]
@@ -134,4 +136,44 @@ fn captures_a_bounded_human_readable_stderr_summary() {
 
     let oversized = capture_stderr(Cursor::new(vec![b'x'; 8_192]));
     assert!(oversized.len() <= 512);
+}
+
+#[test]
+fn run_scan_process_emits_keepalive_heartbeat_while_waiting_for_stdout() {
+    #[cfg(windows)]
+    let mut child = Command::new("cmd")
+        .args(["/C", "ping -n 3 127.0.0.1 >nul"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn silent child");
+    #[cfg(not(windows))]
+    let mut child = Command::new("sh")
+        .args(["-c", "sleep 1.2"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn silent child");
+
+    let cancelled = AtomicBool::new(false);
+    let mut metrics = ScanMetrics::default();
+    let mut ticks = 0usize;
+    let (_term, _status, _err) = run_scan_process(
+        &mut child,
+        Duration::from_secs(10),
+        &cancelled,
+        &mut metrics,
+        &mut |prog| {
+            assert_eq!(prog.scanned_files, 0);
+            ticks += 1;
+        },
+    )
+    .expect("wait silent process cleanly");
+
+    assert!(
+        ticks >= 1,
+        "expected keepalive progress heartbeat while ClamAV process loads database silently"
+    );
 }

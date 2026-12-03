@@ -22,6 +22,7 @@ import {
   installAppUpdate,
   listScanDrives,
   ollamaDiscover,
+  ollamaWarmModel,
   pickScanTargets,
   previewCleanupWithOptions,
   rollbackFirewallRules,
@@ -127,8 +128,10 @@ describe('typed desktop API', () => {
     await previewCleanupWithOptions({ includeRecycleBin: true, includeBrowserCache: true });
     await emptyRecycleBin(true);
     await getHardwareMetrics();
+    await ollamaWarmModel('gemma4:e2b');
 
     expect(invokeMock).toHaveBeenCalledWith('ollama_discover', { cloudEnabled: false });
+    expect(invokeMock).toHaveBeenCalledWith('ollama_warm_model', { model: 'gemma4:e2b' });
     expect(invokeMock).toHaveBeenCalledWith(
       'assistant_chat',
       expect.objectContaining({

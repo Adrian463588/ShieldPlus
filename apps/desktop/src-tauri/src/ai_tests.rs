@@ -500,3 +500,40 @@ fn sprint15_http400_fallback_preserves_think_false_on_retry() {
     ));
     drop(server);
 }
+
+#[test]
+fn warm_ollama_model_rejects_non_loopback_and_succeeds_for_loopback() {
+    use shieldplus_contracts::scan::ApiErrorCode;
+
+    let err = tauri::async_runtime::block_on(crate::ollama::warm_ollama_model_at(
+        "http://example.com:11434",
+        "gemma4:e2b",
+    ))
+    .expect_err("non-loopback endpoint must fail SSRF check");
+    assert_eq!(err.code, ApiErrorCode::InvalidInput);
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock ollama");
+    let addr = listener.local_addr().expect("local addr");
+    let server = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut req = [0u8; 4096];
+            let n = stream.read(&mut req).unwrap_or(0);
+            let req_str = String::from_utf8_lossy(&req[..n]);
+            assert!(req_str.contains("POST /api/chat"));
+            assert!(req_str.contains("\"keep_alive\":\"10m\""));
+            let body = r#"{"model":"gemma4:e2b","done":true}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let endpoint = format!("http://{addr}");
+    tauri::async_runtime::block_on(crate::ollama::warm_ollama_model_at(&endpoint, "gemma4:e2b"))
+        .expect("warmup succeeds on loopback");
+    let _ = server.join();
+}

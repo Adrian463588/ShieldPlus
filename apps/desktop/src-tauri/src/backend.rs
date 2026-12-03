@@ -56,7 +56,7 @@ use crate::{
     ollama::{
         ChatStreamParams, discover_ollama_at, model_defaults_to_disable_thinking,
         probe_cloud_model_at, probe_model_capabilities, resolve_loopback_endpoint,
-        stream_ollama_chat_at, stream_pull_model_at,
+        stream_ollama_chat_at, stream_pull_model_at, warm_ollama_model_at,
     },
     pipe_client::{
         call_service, disconnected_runtime_status, find_service_executable,
@@ -1551,6 +1551,12 @@ pub async fn list_installed_software() -> Result<Vec<SoftwareInventoryItem>, Api
 pub async fn ollama_discover(cloud_enabled: bool) -> Result<OllamaDiscoveryStatus, ApiError> {
     let endpoint = resolve_loopback_endpoint(None)?;
     Ok(discover_ollama_at(&endpoint, cloud_enabled).await)
+}
+
+#[tauri::command]
+pub async fn ollama_warm_model(model: String) -> Result<(), ApiError> {
+    let endpoint = resolve_loopback_endpoint(None)?;
+    warm_ollama_model_at(&endpoint, &model).await
 }
 
 #[tauri::command]
