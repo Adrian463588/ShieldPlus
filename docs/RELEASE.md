@@ -1,6 +1,6 @@
 # Build, update and release
 
-## Ready-to-use alpha installer and portable bundle (`0.1.0-alpha.6`)
+## Ready-to-use alpha installer and portable bundle (`0.1.0-alpha.7`)
 
 Run from the repository root on Windows x64 (`pwsh` or Windows PowerShell 5.1):
 
