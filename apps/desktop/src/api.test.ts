@@ -8,6 +8,7 @@ import {
   checkUpdates,
   deleteFirewallRule,
   emptyRecycleBin,
+  enableFirewallProfile,
   getActiveScans,
   getAdvancedSecurityOverview,
   getHardwareMetrics,
@@ -233,5 +234,11 @@ describe('typed desktop API', () => {
         }),
       }),
     );
+  });
+
+  it('invokes Sprint 15 enable_firewall_profile command cleanly', async () => {
+    invokeMock.mockResolvedValue({} as never);
+    await enableFirewallProfile('private');
+    expect(invokeMock).toHaveBeenCalledWith('enable_firewall_profile', { profile: 'private' });
   });
 });

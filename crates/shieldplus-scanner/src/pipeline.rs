@@ -43,7 +43,6 @@ struct CandidateFile {
     path: PathBuf,
     path_str: String,
     identity: FileIdentity,
-    sha256: Option<String>,
 }
 
 /// Resolves standard high-risk Windows user targets for Quick Scan when none are explicitly passed.
@@ -164,9 +163,8 @@ pub fn run_scan_pipeline(
     let mut scan_queue = Vec::with_capacity(discovered.len());
     let mut sha_map: HashMap<String, String> = HashMap::new();
     let mut yara_detected_paths = HashSet::new();
-    let mut last_prep_emit = Instant::now();
 
-    for (idx, path) in discovered.into_iter().enumerate() {
+    for path in discovered {
         if wait_if_paused_or_cancelled(paused, cancelled, config.pause_poll_interval, || {
             acc.emit(
                 &mut on_progress,
@@ -201,63 +199,10 @@ pub fn run_scan_pipeline(
             continue;
         }
 
-        let mut cached_sha = None;
-        if use_cache {
-            let Ok((sha256, file_size)) = hash_bounded_file(&path, &identity) else {
-                acc.skipped_files += 1;
-                acc.push_issue(
-                    ScanIssueKind::Skipped,
-                    Some(path_str),
-                    "File skipped due to I/O or file lock.",
-                );
-                continue;
-            };
-            if is_sha256_excluded(&sha256, &exclusions) {
-                continue;
-            }
-            if matches!(
-                storage.lookup_smart_cache(
-                    &format!("{}:{}", identity.volume_serial, identity.file_index),
-                    file_size,
-                    identity.modified_unix_seconds,
-                    &sha256,
-                    &config.generation_key,
-                ),
-                Ok(Some(ScanVerdict::Clean))
-            ) {
-                acc.scanned_files += 1;
-                acc.cached_files += 1;
-                acc.emit(
-                    &mut on_progress,
-                    ScanJobStatus::Running,
-                    Some("Checking files via smart scan cache"),
-                    Some(path_str),
-                    Some(total_files),
-                    Some("Smart cache"),
-                );
-                continue;
-            }
-            sha_map.insert(path_str.to_ascii_lowercase(), sha256.clone());
-            cached_sha = Some(sha256);
-
-            if idx % 20 == 0 || last_prep_emit.elapsed() >= Duration::from_millis(120) {
-                last_prep_emit = Instant::now();
-                acc.emit(
-                    &mut on_progress,
-                    ScanJobStatus::Preparing,
-                    Some("Checking smart scan cache..."),
-                    Some(path_str.clone()),
-                    Some(total_files),
-                    Some("Smart cache"),
-                );
-            }
-        }
-
         scan_queue.push(CandidateFile {
             path,
             path_str,
             identity,
-            sha256: cached_sha,
         });
     }
 
@@ -276,16 +221,20 @@ pub fn run_scan_pipeline(
         }),
     );
 
+    let mut clamav_queue = Vec::with_capacity(scan_queue.len());
     let yara_outcome = run_yara_phase(
         yara,
         &scan_queue,
+        use_cache,
+        config,
+        storage,
         &exclusions,
         &mut sha_map,
+        &mut clamav_queue,
         &mut acc,
         &mut yara_detected_paths,
         paused,
         cancelled,
-        config.pause_poll_interval,
         total_files,
         &mut on_progress,
     );
@@ -296,7 +245,7 @@ pub fn run_scan_pipeline(
 
     let (clamav_outcome, engine_version, sig_version, sig_built_at) = run_clamav_phase(
         clamav,
-        &scan_queue,
+        &clamav_queue,
         &exclusions,
         &mut sha_map,
         config,
@@ -313,7 +262,7 @@ pub fn run_scan_pipeline(
         || acc.error_files > 0
         || clamav_outcome == EngineOutcome::Unavailable
     {
-        if scan_queue.is_empty()
+        if clamav_queue.is_empty()
             && acc.cached_files > 0
             && acc.error_files == 0
             && acc.skipped_files == 0
@@ -337,7 +286,7 @@ pub fn run_scan_pipeline(
     );
 
     if report.verdict == ScanVerdict::Clean && ended_status == ScanJobStatus::Completed {
-        cache_verified_clean_files(storage, &scan_queue, &sha_map, &config.generation_key);
+        cache_verified_clean_files(storage, &clamav_queue, &sha_map, &config.generation_key);
     }
 
     report
@@ -618,13 +567,16 @@ fn collect_candidate_paths(
 fn run_yara_phase(
     yara: Option<&YaraScanner>,
     queue: &[CandidateFile],
+    use_cache: bool,
+    config: &PipelineConfig,
+    storage: &Storage,
     exclusions: &[ExclusionEntry],
     sha_map: &mut HashMap<String, String>,
+    clamav_queue: &mut Vec<CandidateFile>,
     acc: &mut ScanAccumulator,
     yara_detected_paths: &mut HashSet<String>,
     paused: &AtomicBool,
     cancelled: &AtomicBool,
-    poll: Duration,
     total_files: u64,
     on_progress: &mut impl FnMut(ScanProgress),
 ) -> EngineOutcome {
@@ -635,21 +587,20 @@ fn run_yara_phase(
             EngineOutcome::Unavailable
         };
     }
-    let Some(scanner) = yara else {
+    if yara.is_none() {
         acc.error_files += 1;
         acc.push_issue(
             ScanIssueKind::Error,
             None,
             "Active YARA-X ruleset is not loaded.",
         );
-        return EngineOutcome::Unavailable;
-    };
+    }
 
     let mut state = YaraBatchState::default();
     let mut last_emit = Instant::now();
 
     for (idx, candidate) in queue.iter().enumerate() {
-        if wait_if_paused_or_cancelled(paused, cancelled, poll, || {
+        if wait_if_paused_or_cancelled(paused, cancelled, config.pause_poll_interval, || {
             acc.emit(
                 on_progress,
                 ScanJobStatus::Paused,
@@ -659,18 +610,24 @@ fn run_yara_phase(
                 Some("YARA-X"),
             );
         }) {
-            return if state.had_detection {
+            return if yara.is_none() {
+                EngineOutcome::Unavailable
+            } else if state.had_detection {
                 EngineOutcome::Detected
             } else {
                 EngineOutcome::Partial
             };
         }
 
-        scan_single_yara_candidate(
-            scanner,
+        let (detail, engine_label) = scan_single_yara_candidate(
+            yara,
             candidate,
+            use_cache,
+            config,
+            storage,
             exclusions,
             sha_map,
+            clamav_queue,
             acc,
             yara_detected_paths,
             &mut state,
@@ -686,15 +643,17 @@ fn run_yara_phase(
             acc.emit(
                 on_progress,
                 ScanJobStatus::Running,
-                Some("Scanning with YARA-X rules"),
+                Some(detail),
                 Some(candidate.path_str.clone()),
                 Some(total_files),
-                Some("YARA-X"),
+                Some(engine_label),
             );
         }
     }
 
-    if state.had_detection {
+    if yara.is_none() {
+        EngineOutcome::Unavailable
+    } else if state.had_detection {
         EngineOutcome::Detected
     } else if state.had_error {
         EngineOutcome::Error
@@ -709,27 +668,52 @@ struct YaraBatchState {
     had_error: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn scan_single_yara_candidate(
-    scanner: &YaraScanner,
+    yara: Option<&YaraScanner>,
     candidate: &CandidateFile,
+    use_cache: bool,
+    config: &PipelineConfig,
+    storage: &Storage,
     exclusions: &[ExclusionEntry],
     sha_map: &mut HashMap<String, String>,
+    clamav_queue: &mut Vec<CandidateFile>,
     acc: &mut ScanAccumulator,
     yara_detected_paths: &mut HashSet<String>,
     state: &mut YaraBatchState,
-) {
+) -> (&'static str, &'static str) {
     match fs::read(&candidate.path) {
         Ok(bytes) => {
-            let sha = candidate
-                .sha256
-                .clone()
-                .unwrap_or_else(|| sha256_bytes_hex(&bytes));
+            let sha = sha256_bytes_hex(&bytes);
             sha_map.insert(candidate.path_str.to_ascii_lowercase(), sha.clone());
             if is_sha256_excluded(&sha, exclusions) {
                 acc.scanned_files += 1;
                 acc.skipped_files += 1;
-                return;
+                return ("Skipping excluded file hash", "Exclusions");
             }
+            if use_cache
+                && matches!(
+                    storage.lookup_smart_cache(
+                        &format!(
+                            "{}:{}",
+                            candidate.identity.volume_serial, candidate.identity.file_index
+                        ),
+                        candidate.identity.size_bytes,
+                        candidate.identity.modified_unix_seconds,
+                        &sha,
+                        &config.generation_key,
+                    ),
+                    Ok(Some(ScanVerdict::Clean))
+                )
+            {
+                acc.scanned_files += 1;
+                acc.cached_files += 1;
+                return ("Checking files via smart scan cache", "Smart cache");
+            }
+            clamav_queue.push(candidate.clone());
+            let Some(scanner) = yara else {
+                return ("Scanning files...", "ClamAV");
+            };
             match scanner.scan_bytes(&bytes) {
                 Ok(rules) => {
                     acc.scanned_files += 1;
@@ -757,15 +741,26 @@ fn scan_single_yara_candidate(
                     );
                 }
             }
+            ("Scanning with YARA-X rules", "YARA-X")
         }
         Err(err) => {
-            state.had_error = true;
-            acc.error_files += 1;
-            acc.push_issue(
-                ScanIssueKind::Error,
-                Some(candidate.path_str.clone()),
-                &format!("Read failed before YARA-X scan: {err}"),
-            );
+            if yara.is_none() {
+                acc.skipped_files += 1;
+                acc.push_issue(
+                    ScanIssueKind::Skipped,
+                    Some(candidate.path_str.clone()),
+                    &format!("File skipped due to I/O or file lock: {err}"),
+                );
+            } else {
+                state.had_error = true;
+                acc.error_files += 1;
+                acc.push_issue(
+                    ScanIssueKind::Error,
+                    Some(candidate.path_str.clone()),
+                    &format!("Read failed before YARA-X scan: {err}"),
+                );
+            }
+            ("Scanning with YARA-X rules", "YARA-X")
         }
     }
 }
@@ -1069,11 +1064,7 @@ fn cache_verified_clean_files(
     generation_key: &str,
 ) {
     for item in files {
-        let Some(sha256) = item
-            .sha256
-            .clone()
-            .or_else(|| sha_map.get(&item.path_str.to_ascii_lowercase()).cloned())
-        else {
+        let Some(sha256) = sha_map.get(&item.path_str.to_ascii_lowercase()).cloned() else {
             continue;
         };
         let _ = storage.upsert_smart_cache(&SmartCacheRecord {
@@ -1090,16 +1081,6 @@ fn cache_verified_clean_files(
             verdict: ScanVerdict::Clean,
         });
     }
-}
-
-fn hash_bounded_file(path: &Path, identity: &FileIdentity) -> Result<(String, u64), String> {
-    if identity.size_bytes > MAX_YARA_FILE_BYTES {
-        return Err("File exceeds bounded scan cap".to_owned());
-    }
-    if identity.size_bytes == 0 {
-        return Ok((sha256_bytes_hex(&[]), 0));
-    }
-    sha256_file_hex(path).map_err(|e| e.to_string())
 }
 
 fn is_path_excluded(path: &Path, exclusions: &[ExclusionEntry]) -> bool {

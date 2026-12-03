@@ -209,6 +209,7 @@ pub fn disconnected_runtime_status() -> RuntimeStatus {
         firewall_active: None,
         resource_profile: ResourceProfile::Balanced,
         service_version: None,
+        service_elevated: false,
     }
 }
 

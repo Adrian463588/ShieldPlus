@@ -27,7 +27,10 @@ use shieldplus_scanner::{
     updater::UpdateManager,
 };
 use shieldplus_storage::Storage;
-use shieldplus_windows::{network::query_firewall_profiles, system::query_power_and_gaming_state};
+use shieldplus_windows::{
+    network::query_firewall_profiles, pipe::is_current_process_admin,
+    system::query_power_and_gaming_state,
+};
 use uuid::Uuid;
 
 use crate::config::{ServiceConfig, ServiceRuntimeMode};
@@ -333,6 +336,7 @@ impl ServiceContext {
             firewall_active,
             resource_profile,
             service_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+            service_elevated: is_current_process_admin(),
         }
     }
 
@@ -360,7 +364,7 @@ impl ServiceContext {
         Ok(guard.first().map(|h| h.progress.clone()))
     }
 
-    /// Launches a bounded background scan job (up to 3 concurrent non-duplicate scans).
+    /// Launches a bounded background scan job (up to 4 concurrent non-duplicate scans).
     ///
     /// # Errors
     /// Returns an error string if the same scan targets are already active or the worker pool is full.

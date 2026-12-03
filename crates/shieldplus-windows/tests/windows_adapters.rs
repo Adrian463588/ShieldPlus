@@ -237,6 +237,11 @@ fn sprint14_firewall_normalization_port_validation_and_arg_quoting() {
         normalize_firewall_application_path(r" C:\Program Files\App\app.exe "),
         Some(r"C:\Program Files\App\app.exe".to_owned())
     );
+    assert_eq!(
+        normalize_firewall_application_path(r#" "C:\Program Files\App\app.exe" "#),
+        Some(r"C:\Program Files\App\app.exe".to_owned())
+    );
+    assert_eq!(normalize_firewall_application_path(r#" "*" "#), None);
 
     // Port spec accepts digits, ranges, and comma lists, rejecting arbitrary text or injection.
     assert_eq!(
@@ -261,4 +266,27 @@ fn sprint14_firewall_normalization_port_validation_and_arg_quoting() {
         "\"Block Telemetry\""
     );
     assert_eq!(format_windows_command_arg("simple"), "simple");
+}
+
+#[test]
+fn sprint15_firewall_path_existence_and_access_denied_detection() {
+    use shieldplus_windows::network::{
+        is_windows_access_denied_error, validate_firewall_application_path,
+    };
+
+    assert_eq!(validate_firewall_application_path("*"), Ok(None));
+    assert_eq!(
+        validate_firewall_application_path(r#""C:\Windows\System32\notepad.exe""#),
+        Ok(Some(r"C:\Windows\System32\notepad.exe".to_owned()))
+    );
+    assert!(validate_firewall_application_path("notepad.exe").is_err());
+    assert!(validate_firewall_application_path(r"C:\MissingDir\missing.exe").is_err());
+
+    assert!(is_windows_access_denied_error(
+        "Access is denied. (0x80070005)"
+    ));
+    assert!(is_windows_access_denied_error(
+        "Applying firewall rule requires elevation or policy access"
+    ));
+    assert!(!is_windows_access_denied_error("Invalid local port 'abc'"));
 }

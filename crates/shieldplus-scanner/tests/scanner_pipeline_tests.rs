@@ -507,3 +507,91 @@ fn sprint13_update_center_tracks_all_five_channels_and_compares_semver() {
     );
     assert_eq!(overview.overall_state, ChannelCheckState::NeverChecked);
 }
+
+#[test]
+fn sprint15_smart_cache_streams_running_progress_without_preparing_stall() {
+    use shieldplus_contracts::scan::ScanProgress;
+    use shieldplus_storage::SmartCacheRecord;
+    use shieldplus_windows::fs::inspect_file_identity;
+
+    let dir = TempDir::new().expect("tempdir");
+    let store = Storage::open_in_memory().expect("store");
+    let rules_dir = dir.path().join("rules");
+    fs::create_dir_all(&rules_dir).expect("mkdir");
+    let rule_path = rules_dir.join("test.yar");
+    fs::write(
+        &rule_path,
+        r#"rule Test_Marker { strings: $a = "SHIELDPLUS-SAFE-VERIFICATION-MARKER" condition: $a }"#,
+    )
+    .expect("write rule");
+    let yara = shieldplus_scanner::YaraScanner::compile_files(&[rule_path]).expect("compile yara");
+
+    let target_dir = dir.path().join("smart-stream");
+    fs::create_dir_all(&target_dir).expect("mkdir");
+    for i in 0..16 {
+        fs::write(
+            target_dir.join(format!("sample_{i:02}.txt")),
+            format!("benign smart-cache sample {i}"),
+        )
+        .expect("write sample");
+    }
+
+    // Seed smart-cache hit for sample_00.txt so inline cache lookup skips redundant YARA scan.
+    let cached_path = target_dir.join("sample_00.txt");
+    let cached_bytes = fs::read(&cached_path).expect("read cached fixture");
+    let cached_ident = inspect_file_identity(&cached_path).expect("inspect cached fixture");
+    store
+        .upsert_smart_cache(&SmartCacheRecord {
+            file_identity: format!("{}:{}", cached_ident.volume_serial, cached_ident.file_index),
+            volume_serial: cached_ident.volume_serial,
+            file_index: cached_ident.file_index,
+            size_bytes: cached_ident.size_bytes,
+            modified_unix_seconds: cached_ident.modified_unix_seconds,
+            sha256: sha256_bytes_hex(&cached_bytes),
+            generation_key: "yara=1;clamav=none".to_owned(),
+            verdict: ScanVerdict::Clean,
+        })
+        .expect("seed smart cache");
+
+    let config = PipelineConfig {
+        data_dir: dir.path().join("data"),
+        vault_dir: dir.path().join("vault"),
+        generation_key: "yara=1;clamav=none".to_owned(),
+        yara_generation: Some("1".to_owned()),
+        pause_poll_interval: Duration::from_millis(10),
+    };
+    let paused = AtomicBool::new(false);
+    let cancelled = AtomicBool::new(false);
+    let mut events: Vec<ScanProgress> = Vec::new();
+
+    let report = run_scan_pipeline(
+        "job-smart-stream",
+        &ScanRequest {
+            mode: ScanMode::Custom,
+            targets: vec![target_dir.to_string_lossy().into_owned()],
+            use_smart_cache: true,
+        },
+        &config,
+        &store,
+        Some(&yara),
+        None,
+        &paused,
+        &cancelled,
+        |progress| events.push(progress),
+    );
+
+    assert_eq!(report.scanned_files, 16);
+    assert_eq!(report.cached_files, 1);
+    assert_eq!(report.files_analyzed, 15);
+    assert!(
+        !events.iter().any(|p| p.status == ScanJobStatus::Preparing
+            && p.status_detail.as_deref() == Some("Checking smart scan cache...")),
+        "smart-cache hashing must not stall inside Preparing before Running starts"
+    );
+    assert!(
+        events.iter().any(|p| p.status == ScanJobStatus::Running
+            && p.scanned_files > 0
+            && p.total_files == Some(16)),
+        "expected Running progress updates from smart-cache scan"
+    );
+}

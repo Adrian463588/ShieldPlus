@@ -332,13 +332,19 @@ async fn collect_ollama_models(
 
     let mut local_models = Vec::new();
     let mut cloud_models = Vec::new();
-    for (idx, tag) in tags.models.into_iter().enumerate() {
+    let mut probed_show = 0_usize;
+    for tag in tags.models {
         let is_cloud = tag.remote_host.is_some()
             || tag.name.ends_with(":cloud")
             || tag.name.contains("-cloud");
+        let is_priority_local = !is_cloud
+            && (loaded_models.iter().any(|l| l == &tag.name)
+                || tag.name.starts_with("gemma4")
+                || tag.size <= HEAVY_MODEL_BYTES_THRESHOLD);
         let capabilities = if !tag.capabilities.is_empty() {
             tag.capabilities
-        } else if !is_cloud && idx < 16 {
+        } else if is_priority_local && probed_show < 4 {
+            probed_show += 1;
             probe_show_capabilities(client, endpoint, &tag.name).await
         } else {
             Vec::new()
@@ -371,6 +377,29 @@ async fn collect_ollama_models(
         }
     }
     (loaded_models, local_models, cloud_models)
+}
+
+/// Probes `POST /api/show` for a single model's declared capabilities (best-effort, fast loopback).
+pub async fn probe_model_capabilities(endpoint: &str, model: &str) -> Vec<String> {
+    let Ok(client) = build_loopback_client(Duration::from_secs(2)) else {
+        return Vec::new();
+    };
+    probe_show_capabilities(&client, endpoint, model).await
+}
+
+/// Determines whether Ollama `"think": false` should be sent so thinking models do not stall with hidden chain-of-thought.
+#[must_use]
+pub fn model_defaults_to_disable_thinking(model: &str, capabilities: &[String]) -> bool {
+    if capabilities.iter().any(|c| c == "thinking") {
+        return true;
+    }
+    if !capabilities.is_empty() {
+        return false;
+    }
+    let lower = model.trim().to_ascii_lowercase();
+    ["gemma4", "qwen3", "deepseek-r1", "qwq", "gpt-oss"]
+        .iter()
+        .any(|prefix| lower.contains(prefix))
 }
 
 async fn probe_show_capabilities(
@@ -668,6 +697,42 @@ pub async fn probe_cloud_model_at(
     }
 }
 
+async fn post_chat_attempt(
+    client: &reqwest::Client,
+    url: &str,
+    model: &str,
+    messages: &[serde_json::Value],
+    clamped_ctx: u32,
+    use_tools: bool,
+    disable_think: bool,
+) -> Result<reqwest::Response, ApiError> {
+    let mut body = serde_json::json!({
+        "model": model,
+        "stream": true,
+        "messages": messages,
+        "options": {
+            "num_ctx": clamped_ctx,
+            "num_predict": 512,
+            "temperature": 0.2
+        }
+    });
+    if use_tools {
+        body["tools"] = propose_action_tool_schema();
+    }
+    if disable_think {
+        body["think"] = serde_json::Value::Bool(false);
+    }
+    client
+        .post(url)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| ApiError {
+            code: ApiErrorCode::EngineUnavailable,
+            message: format!("Ollama chat connection failed: {e}"),
+        })
+}
+
 /// Streams a bounded `POST /api/chat` response with tool-calling support and cancellation (`E10-F05`, `E10-F06`).
 ///
 /// # Errors
@@ -682,48 +747,44 @@ pub async fn stream_ollama_chat_at(
     let messages =
         format_recent_messages(params.recent_turns, params.user_message, params.language);
 
-    let build_body = |use_tools: bool, disable_think: bool| {
-        let mut body = serde_json::json!({
-            "model": params.model,
-            "stream": true,
-            "messages": messages,
-            "options": {
-                "num_ctx": clamped_ctx,
-                "temperature": 0.2
-            }
-        });
-        if use_tools {
-            body["tools"] = propose_action_tool_schema();
-        }
-        if disable_think {
-            body["think"] = serde_json::Value::Bool(false);
-        }
-        body
-    };
-
     let url = format!("{}/api/chat", params.endpoint);
-    let mut resp = client
-        .post(&url)
-        .json(&build_body(params.allow_tools, params.disable_thinking))
-        .send()
-        .await
-        .map_err(|e| ApiError {
-            code: ApiErrorCode::EngineUnavailable,
-            message: format!("Ollama chat connection failed: {e}"),
-        })?;
+    let mut resp = post_chat_attempt(
+        &client,
+        &url,
+        params.model,
+        &messages,
+        clamped_ctx,
+        params.allow_tools,
+        params.disable_thinking,
+    )
+    .await?;
 
-    // Automatic safe fallback when a model/server rejects optional `tools` or `think` fields with HTTP 400.
-    if resp.status().as_u16() == 400 && (params.allow_tools || params.disable_thinking) {
+    // Automatic staged fallback on HTTP 400: preserve `think: false` while dropping `tools` first.
+    if resp.status().as_u16() == 400 && params.allow_tools {
         let _ = resp.text().await;
-        resp = client
-            .post(&url)
-            .json(&build_body(false, false))
-            .send()
-            .await
-            .map_err(|e| ApiError {
-                code: ApiErrorCode::EngineUnavailable,
-                message: format!("Ollama fallback chat connection failed: {e}"),
-            })?;
+        resp = post_chat_attempt(
+            &client,
+            &url,
+            params.model,
+            &messages,
+            clamped_ctx,
+            false,
+            params.disable_thinking,
+        )
+        .await?;
+    }
+    if resp.status().as_u16() == 400 && params.disable_thinking {
+        let _ = resp.text().await;
+        resp = post_chat_attempt(
+            &client,
+            &url,
+            params.model,
+            &messages,
+            clamped_ctx,
+            false,
+            false,
+        )
+        .await?;
     }
 
     if !resp.status().is_success() {

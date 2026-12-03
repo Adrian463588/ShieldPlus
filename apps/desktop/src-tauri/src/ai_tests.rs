@@ -413,3 +413,90 @@ fn sprint14_ollama_fast_tags_think_false_400_fallback_and_rich_summaries() {
     assert!(summary.contains("12 blocked domains"));
     drop(server);
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn sprint15_http400_fallback_preserves_think_false_on_retry() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let chat_attempts = Arc::new(AtomicUsize::new(0));
+    let retry_kept_think_false = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind sprint15 mock ollama");
+    let addr = listener.local_addr().expect("local addr");
+    let endpoint = format!("http://{addr}");
+
+    let attempts_c = Arc::clone(&chat_attempts);
+    let retry_think_c = Arc::clone(&retry_kept_think_false);
+
+    let server = thread::spawn(move || {
+        for _ in 0..4 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0_u8; 8192];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let attempt = attempts_c.fetch_add(1, Ordering::SeqCst);
+            let (status, ct, body) = if attempt == 0 && req.contains("\"tools\"") {
+                (
+                    "400 Bad Request",
+                    "application/json",
+                    r#"{"error":"model does not support tools"}"#.to_owned(),
+                )
+            } else {
+                if attempt == 1 && req.contains("\"think\":false") && !req.contains("\"tools\"") {
+                    retry_think_c.store(true, Ordering::SeqCst);
+                }
+                (
+                    "200 OK",
+                    "application/x-ndjson",
+                    "{\"message\":{\"content\":\"Clean summary.\"},\"done\":true}\n".to_owned(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    tauri::async_runtime::block_on(async {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let out = stream_ollama_chat_at(
+            &ChatStreamParams {
+                endpoint: &endpoint,
+                model: "gemma4:e2b",
+                user_message: "Halo",
+                language: AssistantLanguage::Id,
+                max_context_tokens: 3072,
+                allow_tools: true,
+                disable_thinking: true,
+                recent_turns: &[],
+                cancel: &cancel,
+            },
+            |_| {},
+        )
+        .await
+        .expect("retry succeeds");
+        assert_eq!(out.full_text, "Clean summary.");
+        assert!(
+            retry_kept_think_false.load(Ordering::SeqCst),
+            "HTTP 400 fallback dropping tools must keep think:false enabled"
+        );
+    });
+    assert!(crate::ollama::model_defaults_to_disable_thinking(
+        "gemma4:e2b",
+        &[]
+    ));
+    assert!(crate::ollama::model_defaults_to_disable_thinking(
+        "qwen3-4b-fleet:latest",
+        &[]
+    ));
+    assert!(!crate::ollama::model_defaults_to_disable_thinking(
+        "llama3:8b",
+        &["completion".to_owned()]
+    ));
+    drop(server);
+}

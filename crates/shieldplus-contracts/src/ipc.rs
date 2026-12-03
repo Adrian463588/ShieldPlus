@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     network::{
-        DnsAction, DnsProtectionStatus, FirewallRuleDraft, FirewallRuleEntry, NetworkOverview,
+        DnsAction, DnsProtectionStatus, FirewallProfile, FirewallRuleDraft, FirewallRuleEntry,
+        NetworkOverview,
     },
     privacy::{ParentalFilterPolicy, PrivacyOverview},
     protection::{
@@ -149,6 +150,9 @@ pub enum ServiceOperation {
         expected_revision: u64,
     },
     RollbackFirewallRules,
+    EnableFirewallProfile {
+        profile: FirewallProfile,
+    },
     SetDnsProtection {
         enabled: bool,
         apply_hosts_sinkhole: bool,

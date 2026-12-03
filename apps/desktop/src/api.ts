@@ -79,6 +79,7 @@ export type RuntimeStatus = {
   firewallActive: boolean | null;
   resourceProfile: ResourceProfile;
   serviceVersion?: string | null;
+  serviceElevated?: boolean;
 };
 
 export type ScanRequest = {
@@ -988,6 +989,8 @@ export const applyFirewallRule = (draft: FirewallRuleDraft) =>
 export const deleteFirewallRule = (id: string, expectedRevision: number) =>
   invoke<FirewallRuleEntry[]>('delete_firewall_rule', { id, expectedRevision });
 export const rollbackFirewallRules = () => invoke<FirewallRuleEntry[]>('rollback_firewall_rules');
+export const enableFirewallProfile = (profile: FirewallProfile) =>
+  invoke<NetworkOverview>('enable_firewall_profile', { profile });
 export const setDnsProtection = (enabled: boolean, applyHostsSinkhole: boolean) =>
   invoke<DnsProtectionStatus>('set_dns_protection', { enabled, applyHostsSinkhole });
 export const addDnsRule = (domain: string, action: 'block' | 'allow', category: string) =>

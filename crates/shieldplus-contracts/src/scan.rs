@@ -71,6 +71,8 @@ pub struct RuntimeStatus {
     pub resource_profile: super::protection::ResourceProfile,
     #[serde(default)]
     pub service_version: Option<String>,
+    #[serde(default)]
+    pub service_elevated: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

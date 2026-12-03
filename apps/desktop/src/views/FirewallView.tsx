@@ -3,6 +3,7 @@ import {
   addDnsRule,
   applyFirewallRule,
   deleteFirewallRule,
+  enableFirewallProfile,
   getNetworkOverview,
   pickScanTargets,
   readableApiError,
@@ -121,6 +122,29 @@ export function FirewallView({
                 <span className={p.enabled === true ? 'badge badge-healthy' : p.enabled === false ? 'badge badge-danger' : 'badge badge-neutral'}>
                   {p.enabled === true ? 'On' : p.enabled === false ? 'Off' : 'Unknown'}
                 </span>
+                {p.enabled === false ? (
+                  <button
+                    type="button"
+                    className="btn btn-compact"
+                    disabled={busy}
+                    onClick={async () => {
+                      setError(null);
+                      setNotice(null);
+                      setBusy(true);
+                      try {
+                        const updated = await enableFirewallProfile(p.profile);
+                        setData(updated);
+                        setNotice(`Enabled Windows Firewall ${p.profile.toUpperCase()} profile.`);
+                      } catch (reason) {
+                        setError(readableApiError(reason, `Unable to enable Windows Firewall ${p.profile} profile.`));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    Turn on
+                  </button>
+                ) : null}
               </div>
             ))}
           </div>
@@ -258,7 +282,7 @@ export function FirewallView({
               <div>
                 <h2 className="panel-title">ShieldPlus-owned Windows Firewall rules</h2>
                 <p className="muted-note">
-                  Built-in Windows Firewall policies remain untouched. Applying or removing rules prompts Windows UAC when running in standard user mode.
+                  Built-in Windows Firewall policies remain untouched. Rules apply directly in elevated Administrator sessions, or request Windows UAC when running in standard user mode.
                 </p>
               </div>
               {data.rules.length > 0 ? (

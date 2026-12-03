@@ -1,0 +1,4 @@
+2cdbbc6e0dee200ead11ace09d96c11685942c926b4217f4a2f955562fb9e81a  shieldplus-desktop.exe  (15107584 bytes)
+d74993b5e6a8de3287afcff0f4f117db67b339545c6ca622316baecf2093fde6  shieldplus-service.exe  (29177856 bytes)
+1884eb76e74bad09bcbc381913f849875f6dc1feb85b04d35230990159ccd870  ShieldPlus_0.1.0-alpha.5_x64-setup.exe  (10048822 bytes)
+8bc7eb67354754865fda550bed23b06d292e6e1c208bd4931ec7f679a9b890a8  ShieldPlus_0.1.0-alpha.5_x64-portable.zip  (14414539 bytes)

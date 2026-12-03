@@ -13,7 +13,20 @@ use shieldplus_contracts::{
 
 use crate::pipe_client::call_service;
 
-const PIPE_TIMEOUT: Duration = Duration::from_secs(12);
+const STANDARD_PIPE_TIMEOUT: Duration = Duration::from_secs(15);
+const LONG_PIPE_TIMEOUT: Duration = Duration::from_secs(45);
+
+const fn pipe_timeout_for(kind: AssistantActionKind) -> Duration {
+    match kind {
+        AssistantActionKind::CheckWindowsUpdates
+        | AssistantActionKind::PreviewCleanup
+        | AssistantActionKind::ExecuteCleanup
+        | AssistantActionKind::GetStorageAnalysis
+        | AssistantActionKind::RunFreshclamUpdate
+        | AssistantActionKind::CheckIntegrityBaselines => LONG_PIPE_TIMEOUT,
+        _ => STANDARD_PIPE_TIMEOUT,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssistantPolicyCheck {
@@ -511,9 +524,11 @@ pub fn execute_assistant_action(
     cloud_active: bool,
 ) -> Result<AssistantActionResult, ApiError> {
     enforce_execution_policy(&req.action, req.user_confirmed, cloud_active)?;
+    let _ = crate::pipe_client::start_local_session_service();
     let kind = req.action.kind;
+    let timeout = pipe_timeout_for(kind);
     if kind == AssistantActionKind::CancelActiveScan {
-        return cancel_active_scan_helper();
+        return cancel_active_scan_helper(timeout);
     }
     if kind == AssistantActionKind::ExplainCapabilities {
         return Ok(AssistantActionResult {
@@ -526,7 +541,7 @@ pub fn execute_assistant_action(
     }
 
     let (op, label) = map_query_or_mutating_op(req)?;
-    let reply = call_service(&op, PIPE_TIMEOUT)?;
+    let reply = call_service(&op, timeout)?;
     let summary = format_action_reply_summary(kind, &reply);
     let data = serde_json::to_value(&reply).unwrap_or(serde_json::Value::Null);
     Ok(AssistantActionResult {
@@ -825,14 +840,14 @@ fn map_mutating_action_to_operation(
     Ok(op)
 }
 
-fn cancel_active_scan_helper() -> Result<AssistantActionResult, ApiError> {
-    let active = call_service(&ServiceOperation::GetActiveScan, PIPE_TIMEOUT)?;
+fn cancel_active_scan_helper(timeout: Duration) -> Result<AssistantActionResult, ApiError> {
+    let active = call_service(&ServiceOperation::GetActiveScan, timeout)?;
     if let ServiceReply::MaybeScanProgress(Some(prog)) = active {
         let _ = call_service(
             &ServiceOperation::CancelScan {
                 job_id: prog.job_id.clone(),
             },
-            PIPE_TIMEOUT,
+            timeout,
         )?;
         Ok(AssistantActionResult {
             executed: true,

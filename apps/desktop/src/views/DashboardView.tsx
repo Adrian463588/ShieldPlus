@@ -148,7 +148,7 @@ export function DashboardView({
         <button
           type="button"
           className="scan-tile"
-          disabled={!connected || activeScanCount >= 3}
+          disabled={!connected || activeScanCount >= 4}
           onClick={() => onLaunchScan('quick')}
         >
           <QuickScanIcon size={22} />
@@ -157,7 +157,7 @@ export function DashboardView({
         <button
           type="button"
           className="scan-tile"
-          disabled={!connected || activeScanCount >= 3}
+          disabled={!connected || activeScanCount >= 4}
           onClick={() => onLaunchScan('full')}
         >
           <NavIcon id="scan" size={22} />

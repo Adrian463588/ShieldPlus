@@ -166,12 +166,81 @@ fn unknown_profiles(reason: &str) -> Vec<FirewallProfileStatus> {
 /// (passing `"*"` directly to `INetFwRule::SetApplicationName` fails with `E_INVALIDARG`).
 #[must_use]
 pub fn normalize_firewall_application_path(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim().trim_matches('"').trim();
     if trimmed.is_empty() || trimmed == "*" || trimmed.eq_ignore_ascii_case("any") {
         None
     } else {
         Some(trimmed.to_owned())
     }
+}
+
+/// Validates that an optional Windows Firewall application path is either omitted (`*`)
+/// or points to an existing absolute executable path on disk.
+///
+/// # Errors
+/// Returns a descriptive error string when an explicit path is malformed or missing.
+pub fn validate_firewall_application_path(raw: &str) -> Result<Option<String>, String> {
+    let Some(norm) = normalize_firewall_application_path(raw) else {
+        return Ok(None);
+    };
+    if norm.chars().any(char::is_control) {
+        return Err("Firewall program path contains invalid control characters.".to_owned());
+    }
+    let path = Path::new(&norm);
+    if !path.is_absolute() || !path.is_file() {
+        return Err(format!(
+            "Firewall program path '{norm}' must be '*' or an existing absolute executable path."
+        ));
+    }
+    Ok(Some(norm))
+}
+
+/// Returns whether a Windows Firewall / COM error message indicates missing OS privilege (`E_ACCESSDENIED`).
+#[must_use]
+pub fn is_windows_access_denied_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("0x80070005")
+        || lower.contains("e_accessdenied")
+        || lower.contains("access is denied")
+        || lower.contains("requires elevation")
+        || lower.contains("administrator privileges")
+        || lower.contains("uac elevation was cancelled")
+}
+
+/// Safely enables a turned-off Windows Firewall profile via `INetFwPolicy2` without ever disabling firewall protection.
+///
+/// # Errors
+/// Returns an error if COM fails or caller lacks Administrator elevation.
+pub fn enable_firewall_profile(profile: FirewallProfile) -> Result<(), String> {
+    let _com = ComGuard::init()?;
+    // SAFETY: Instantiates `NetFwPolicy2` COM interface.
+    #[allow(unsafe_code)]
+    let policy: INetFwPolicy2 =
+        unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|e| format!("Windows Firewall API unavailable: {e}"))?;
+    let targets = match profile {
+        FirewallProfile::Domain => [NET_FW_PROFILE2_DOMAIN].as_slice(),
+        FirewallProfile::Private => [NET_FW_PROFILE2_PRIVATE].as_slice(),
+        FirewallProfile::Public => [NET_FW_PROFILE2_PUBLIC].as_slice(),
+        FirewallProfile::All => [
+            NET_FW_PROFILE2_DOMAIN,
+            NET_FW_PROFILE2_PRIVATE,
+            NET_FW_PROFILE2_PUBLIC,
+        ]
+        .as_slice(),
+    };
+    for &flag in targets {
+        // SAFETY: `policy` is a valid `INetFwPolicy2` COM object and `flag` is a standard Windows Firewall profile.
+        #[allow(unsafe_code)]
+        unsafe {
+            policy
+                .put_FirewallEnabled(flag, windows::Win32::Foundation::VARIANT_BOOL::from(true))
+                .map_err(|e| {
+                    format!("Enabling Windows Firewall profile requires elevation: {e}")
+                })?;
+        }
+    }
+    Ok(())
 }
 
 /// Validates and normalizes a Windows Firewall port specification (`"443"`, `"80,443"`, `"8000-8080"`).
@@ -395,6 +464,7 @@ pub fn list_owned_firewall_rules() -> Vec<FirewallRuleEntry> {
 /// # Errors
 /// Returns an error when COM fails or the caller lacks Windows administrator privileges.
 pub fn apply_owned_firewall_rule(entry: &FirewallRuleEntry) -> Result<(), String> {
+    let validated_app = validate_firewall_application_path(&entry.application_path)?;
     let _com = ComGuard::init()?;
     // SAFETY: Instantiates `NetFwPolicy2` and `NetFwRule`.
     #[allow(unsafe_code)]
@@ -427,7 +497,7 @@ pub fn apply_owned_firewall_rule(entry: &FirewallRuleEntry) -> Result<(), String
             .map_err(|e| e.to_string())?;
         rule.SetDescription(&BSTR::from("Managed by ShieldPlus firewall policy"))
             .map_err(|e| e.to_string())?;
-        if let Some(app_path) = normalize_firewall_application_path(&entry.application_path) {
+        if let Some(app_path) = validated_app {
             rule.SetApplicationName(&BSTR::from(app_path.as_str()))
                 .map_err(|e| format!("Invalid program path '{app_path}': {e}"))?;
         }
