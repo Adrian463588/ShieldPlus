@@ -37,10 +37,36 @@ try {
         $ProductVersion = (Get-Content -Raw -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
     }
 
+    $PrefixLen = $RepoRoot.TrimEnd('\', '/').Length + 1
+    $Resources = Get-ChildItem -LiteralPath @('resources/rules', 'resources/feeds', 'extensions/shieldplus-browser') -Recurse -File
+    $ResourceManifest = Join-Path $EvidenceDir 'BUNDLED-RESOURCES.sha256'
+    $Resources | Sort-Object FullName | ForEach-Object {
+        $name = $_.FullName.Substring($PrefixLen).Replace('\', '/')
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+        "$hash  $name"
+    } | Set-Content -LiteralPath $ResourceManifest -Encoding utf8
+
+    $PortableRoot = Join-Path $target 'release/bundle/portable'
+    $PortableDir = Join-Path $PortableRoot "ShieldPlus_${ProductVersion}_x64-portable"
+    $PortableZip = Join-Path $PortableRoot "ShieldPlus_${ProductVersion}_x64-portable.zip"
+    if (Test-Path -LiteralPath $PortableDir) { Remove-Item -LiteralPath $PortableDir -Recurse -Force }
+    if (Test-Path -LiteralPath $PortableZip) { Remove-Item -LiteralPath $PortableZip -Force }
+    New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
+    Copy-Item -LiteralPath (Join-Path $target 'release/shieldplus-desktop.exe') -Destination $PortableDir -Force
+    Copy-Item -LiteralPath (Join-Path $target 'release/shieldplus-service.exe') -Destination $PortableDir -Force
+    Copy-Item -LiteralPath 'resources' -Destination (Join-Path $PortableDir 'resources') -Recurse -Force
+    New-Item -ItemType Directory -Force -Path (Join-Path $PortableDir 'extensions') | Out-Null
+    Copy-Item -LiteralPath 'extensions/shieldplus-browser' -Destination (Join-Path $PortableDir 'extensions/shieldplus-browser') -Recurse -Force
+    Copy-Item -LiteralPath 'LICENSE' -Destination $PortableDir -Force
+    Copy-Item -LiteralPath 'README.md' -Destination $PortableDir -Force
+    Copy-Item -LiteralPath $ResourceManifest -Destination $PortableDir -Force
+    Compress-Archive -Path (Join-Path $PortableDir '*') -DestinationPath $PortableZip -CompressionLevel Optimal -Force
+
     $Artifacts = @(
         (Join-Path $target 'release/shieldplus-desktop.exe'),
         (Join-Path $target 'release/shieldplus-service.exe'),
-        (Join-Path $target "release/bundle/nsis/ShieldPlus_${ProductVersion}_x64-setup.exe")
+        (Join-Path $target "release/bundle/nsis/ShieldPlus_${ProductVersion}_x64-setup.exe"),
+        $PortableZip
     )
 
     $Lines = foreach ($File in $Artifacts) {
@@ -53,13 +79,6 @@ try {
     $Lines | Set-Content -LiteralPath $OutFile -Encoding UTF8
     Write-Host "Wrote checksums to $OutFile"
     $Lines | Write-Host
-
-    $Resources = Get-ChildItem -LiteralPath @('resources/rules', 'resources/feeds', 'extensions/shieldplus-browser') -Recurse -File
-    $Resources | Sort-Object FullName | ForEach-Object {
-        $name = [IO.Path]::GetRelativePath($RepoRoot, $_.FullName).Replace('\', '/')
-        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
-        "$hash  $name"
-    } | Set-Content -LiteralPath (Join-Path $EvidenceDir 'BUNDLED-RESOURCES.sha256') -Encoding utf8
 }
 finally {
     Pop-Location
