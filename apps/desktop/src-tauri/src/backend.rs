@@ -21,7 +21,8 @@ use shieldplus_contracts::{
         ServiceReply, SettingsPatch,
     },
     network::{
-        DnsAction, DnsProtectionStatus, FirewallRuleDraft, FirewallRuleEntry, NetworkOverview,
+        DnsAction, DnsProtectionStatus, FirewallAction, FirewallDirection, FirewallProfile,
+        FirewallRuleDraft, FirewallRuleEntry, NetworkOverview,
     },
     privacy::{ParentalFilterPolicy, PrivacyOverview},
     protection::{BehavioralAlert, ProtectionOverview, ResourceProfile, ScanSchedule, UsbPolicy},
@@ -37,7 +38,13 @@ use shieldplus_contracts::{
         StorageAnalysis, WindowsUpdateReport,
     },
 };
-use shieldplus_windows::fs::{is_reparse_point, pick_native_targets};
+use shieldplus_windows::{
+    fs::{is_reparse_point, pick_native_targets},
+    network::{
+        ElevationOutcome, normalize_firewall_application_path, run_elevated_executable,
+        sanitize_firewall_port_spec,
+    },
+};
 use tauri::{AppHandle, Emitter, State, ipc::Channel};
 use uuid::Uuid;
 
@@ -50,7 +57,10 @@ use crate::{
         ChatStreamParams, discover_ollama_at, probe_cloud_model_at, resolve_loopback_endpoint,
         stream_ollama_chat_at, stream_pull_model_at,
     },
-    pipe_client::{call_service, disconnected_runtime_status, start_local_session_service},
+    pipe_client::{
+        call_service, disconnected_runtime_status, find_service_executable,
+        start_local_session_service,
+    },
 };
 
 const STANDARD_TIMEOUT: Duration = Duration::from_secs(4);
@@ -842,19 +852,119 @@ pub async fn get_network_overview() -> Result<NetworkOverview, ApiError> {
     .await
 }
 
+fn invoke_elevated_service(args: &[String]) -> Result<(), ApiError> {
+    let Some(exe) = find_service_executable() else {
+        return Err(api_err(
+            ApiErrorCode::EngineUnavailable,
+            "shieldplus-service.exe sidecar could not be located for elevation.",
+        ));
+    };
+    match run_elevated_executable(&exe, args) {
+        Ok(ElevationOutcome::Succeeded) => Ok(()),
+        Ok(ElevationOutcome::Cancelled) => Err(api_err(
+            ApiErrorCode::Unauthorized,
+            "Windows UAC elevation was cancelled. No firewall or hosts changes were made.",
+        )),
+        Err(msg) => Err(api_err(ApiErrorCode::Unauthorized, &msg)),
+    }
+}
+
+fn fetch_reconciled_network_overview() -> Result<NetworkOverview, ApiError> {
+    match call_service(&ServiceOperation::GetNetworkOverview, STANDARD_TIMEOUT)? {
+        ServiceReply::NetworkOverview(ov) => Ok(*ov),
+        _ => Err(api_err(
+            ApiErrorCode::Internal,
+            "Unexpected reply when refreshing network overview.",
+        )),
+    }
+}
+
 #[tauri::command]
 pub async fn apply_firewall_rule(
     draft: FirewallRuleDraft,
 ) -> Result<Vec<FirewallRuleEntry>, ApiError> {
-    rpc(
-        ServiceOperation::ApplyFirewallRule { draft },
-        STANDARD_TIMEOUT,
-        |r| match r {
-            ServiceReply::FirewallRules(list) => Some(list),
-            _ => None,
-        },
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = draft.name.trim().to_owned();
+        if name.is_empty() {
+            return Err(api_err(
+                ApiErrorCode::InvalidInput,
+                "Firewall rule name is required.",
+            ));
+        }
+        let protocol = match draft.protocol.trim().to_ascii_uppercase().as_str() {
+            "TCP" => "TCP".to_owned(),
+            "UDP" => "UDP".to_owned(),
+            _ => "ANY".to_owned(),
+        };
+        let port = match draft.port.as_deref() {
+            Some(raw) => sanitize_firewall_port_spec(raw)
+                .map_err(|msg| api_err(ApiErrorCode::InvalidInput, &msg))?,
+            None => None,
+        };
+        if port.is_some() && protocol == "ANY" {
+            return Err(api_err(
+                ApiErrorCode::InvalidInput,
+                "Select TCP or UDP protocol when specifying a port.",
+            ));
+        }
+
+        match call_service(
+            &ServiceOperation::ApplyFirewallRule {
+                draft: draft.clone(),
+            },
+            STANDARD_TIMEOUT,
+        ) {
+            Ok(ServiceReply::FirewallRules(list)) => Ok(list),
+            Ok(_) => Err(api_err(
+                ApiErrorCode::Internal,
+                "Unexpected firewall reply.",
+            )),
+            Err(err) if err.code == ApiErrorCode::Unauthorized => {
+                let app_arg = normalize_firewall_application_path(&draft.application_path)
+                    .unwrap_or_else(|| "*".to_owned());
+                let dir_arg = match draft.direction {
+                    FirewallDirection::Inbound => "inbound",
+                    FirewallDirection::Outbound => "outbound",
+                };
+                let act_arg = match draft.action {
+                    FirewallAction::Allow => "allow",
+                    FirewallAction::Block => "block",
+                };
+                let prof_arg = match draft.profile {
+                    FirewallProfile::Domain => "domain",
+                    FirewallProfile::Private => "private",
+                    FirewallProfile::Public => "public",
+                    FirewallProfile::All => "all",
+                };
+                let mut args = vec![
+                    "--elevated-firewall-apply".to_owned(),
+                    "--name".to_owned(),
+                    name,
+                    "--app".to_owned(),
+                    app_arg,
+                    "--direction".to_owned(),
+                    dir_arg.to_owned(),
+                    "--action".to_owned(),
+                    act_arg.to_owned(),
+                    "--profile".to_owned(),
+                    prof_arg.to_owned(),
+                    "--protocol".to_owned(),
+                    protocol,
+                    "--enabled".to_owned(),
+                    if draft.enabled { "true" } else { "false" }.to_owned(),
+                ];
+                if let Some(p) = port {
+                    args.push("--port".to_owned());
+                    args.push(p);
+                }
+                invoke_elevated_service(&args)?;
+                Ok(fetch_reconciled_network_overview()?.rules)
+            }
+            Err(err) => Err(err),
+        }
+    })
     .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "Firewall task failed."))?
 }
 
 #[tauri::command]
@@ -862,31 +972,59 @@ pub async fn delete_firewall_rule(
     id: String,
     expected_revision: u64,
 ) -> Result<Vec<FirewallRuleEntry>, ApiError> {
-    rpc(
-        ServiceOperation::DeleteFirewallRule {
-            id,
-            expected_revision,
-        },
-        STANDARD_TIMEOUT,
-        |r| match r {
-            ServiceReply::FirewallRules(list) => Some(list),
-            _ => None,
-        },
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        match call_service(
+            &ServiceOperation::DeleteFirewallRule {
+                id: id.clone(),
+                expected_revision,
+            },
+            STANDARD_TIMEOUT,
+        ) {
+            Ok(ServiceReply::FirewallRules(list)) => Ok(list),
+            Ok(_) => Err(api_err(
+                ApiErrorCode::Internal,
+                "Unexpected firewall delete reply.",
+            )),
+            Err(err) if err.code == ApiErrorCode::Unauthorized => {
+                let ov = fetch_reconciled_network_overview()?;
+                let Some(rule) = ov.rules.into_iter().find(|r| r.id == id) else {
+                    return Err(api_err(
+                        ApiErrorCode::InvalidInput,
+                        &format!("Firewall rule '{id}' was not found."),
+                    ));
+                };
+                invoke_elevated_service(&[
+                    "--elevated-firewall-remove".to_owned(),
+                    "--name".to_owned(),
+                    rule.name,
+                ])?;
+                Ok(fetch_reconciled_network_overview()?.rules)
+            }
+            Err(err) => Err(err),
+        }
+    })
     .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "Firewall delete task failed."))?
 }
 
 #[tauri::command]
 pub async fn rollback_firewall_rules() -> Result<Vec<FirewallRuleEntry>, ApiError> {
-    rpc(
-        ServiceOperation::RollbackFirewallRules,
-        STANDARD_TIMEOUT,
-        |r| match r {
-            ServiceReply::FirewallRules(list) => Some(list),
-            _ => None,
-        },
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        match call_service(&ServiceOperation::RollbackFirewallRules, STANDARD_TIMEOUT) {
+            Ok(ServiceReply::FirewallRules(list)) => Ok(list),
+            Ok(_) => Err(api_err(
+                ApiErrorCode::Internal,
+                "Unexpected firewall rollback reply.",
+            )),
+            Err(err) if err.code == ApiErrorCode::Unauthorized => {
+                invoke_elevated_service(&["--elevated-firewall-rollback".to_owned()])?;
+                Ok(fetch_reconciled_network_overview()?.rules)
+            }
+            Err(err) => Err(err),
+        }
+    })
     .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "Firewall rollback task failed."))?
 }
 
 #[tauri::command]
@@ -894,18 +1032,53 @@ pub async fn set_dns_protection(
     enabled: bool,
     apply_hosts_sinkhole: bool,
 ) -> Result<DnsProtectionStatus, ApiError> {
-    rpc(
-        ServiceOperation::SetDnsProtection {
-            enabled,
-            apply_hosts_sinkhole,
-        },
-        STANDARD_TIMEOUT,
-        |r| match r {
-            ServiceReply::DnsStatus(st) => Some(st),
-            _ => None,
-        },
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        match call_service(
+            &ServiceOperation::SetDnsProtection {
+                enabled,
+                apply_hosts_sinkhole,
+            },
+            STANDARD_TIMEOUT,
+        ) {
+            Ok(ServiceReply::DnsStatus(st)) => Ok(st),
+            Ok(_) => Err(api_err(
+                ApiErrorCode::Internal,
+                "Unexpected DNS status reply.",
+            )),
+            Err(err) if err.code == ApiErrorCode::Unauthorized && apply_hosts_sinkhole => {
+                let _ = call_service(
+                    &ServiceOperation::SetDnsProtection {
+                        enabled,
+                        apply_hosts_sinkhole: false,
+                    },
+                    STANDARD_TIMEOUT,
+                )?;
+                let ov = fetch_reconciled_network_overview()?;
+                let domains_csv = ov
+                    .dns
+                    .custom_rules
+                    .iter()
+                    .filter(|r| r.enabled && r.action == DnsAction::Block)
+                    .map(|r| r.domain.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let mut args = vec![
+                    "--elevated-sync-hosts".to_owned(),
+                    "--enabled".to_owned(),
+                    if enabled { "true" } else { "false" }.to_owned(),
+                ];
+                if !domains_csv.is_empty() {
+                    args.push("--domains".to_owned());
+                    args.push(domains_csv);
+                }
+                invoke_elevated_service(&args)?;
+                Ok(fetch_reconciled_network_overview()?.dns)
+            }
+            Err(err) => Err(err),
+        }
+    })
     .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "DNS protection task failed."))?
 }
 
 #[tauri::command]
@@ -1469,11 +1642,17 @@ pub async fn assistant_chat(
         return Ok(ev);
     }
 
-    let chosen_model = request
+    let requested_model = request
         .model
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty());
+    let model_exists = |name: &str| {
+        discovery.local_models.iter().any(|m| m.name == name)
+            || discovery.cloud_models.iter().any(|m| m.name == name)
+    };
+    let chosen_model = requested_model
+        .filter(|m| model_exists(m))
         .map(str::to_owned)
         .or(discovery.active_model.clone())
         .unwrap_or_else(|| discovery.recommended_default_model.clone());
@@ -1509,6 +1688,9 @@ pub async fn assistant_chat(
     let allow_tools = !is_cloud
         && local_info
             .is_some_and(|m| m.compatibility != OllamaModelCompatibility::NoToolCallingWarning);
+    let disable_thinking = local_info
+        .is_some_and(|m| m.capabilities.iter().any(|c| c == "thinking"))
+        || cloud_entry.is_some_and(|m| m.capabilities.iter().any(|c| c == "thinking"));
 
     let mut fallback_notice = None;
     let stream_res = stream_ollama_chat_at(
@@ -1519,6 +1701,7 @@ pub async fn assistant_chat(
             language: lang,
             max_context_tokens: request.max_context_tokens.unwrap_or(3072),
             allow_tools,
+            disable_thinking,
             recent_turns: &request.recent_turns,
             cancel: &cancel,
         },

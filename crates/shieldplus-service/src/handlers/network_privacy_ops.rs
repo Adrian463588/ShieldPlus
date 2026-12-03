@@ -3,16 +3,18 @@ use std::{cmp::Ordering, fs, path::Path, sync::Arc};
 use shieldplus_contracts::{
     ipc::{ServiceOperation, ServiceReply, SettingsPatch},
     network::{
-        BrowserExtensionStatus, DnsAction, DnsProtectionStatus, DnsRuleEntry, FirewallRuleDraft,
-        FirewallRuleEntry, NetworkOverview,
+        BrowserExtensionStatus, DnsAction, DnsProtectionStatus, DnsRuleEntry, FirewallAction,
+        FirewallDirection, FirewallProfile, FirewallRuleDraft, FirewallRuleEntry, NetworkOverview,
     },
     privacy::{PrivacyOverview, VulnerabilityFinding, VulnerabilityReport, VulnerabilitySeverity},
     scan::{ApiError, ApiErrorCode, UpdateChannel},
 };
 use shieldplus_windows::{
     network::{
-        apply_owned_firewall_rule, list_active_connections, list_owned_firewall_rules,
+        OWNED_RULE_PREFIX, apply_owned_firewall_rule, list_active_connections,
+        list_owned_firewall_rules_checked, normalize_firewall_application_path,
         query_firewall_profiles, remove_owned_firewall_rule, rollback_owned_firewall_rules,
+        sanitize_firewall_port_spec, scoped_rule_name,
     },
     system::{
         audit_exploit_mitigations, read_camera_mic_telemetry, read_os_and_installed_software,
@@ -36,7 +38,7 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
         ServiceOperation::GetNetworkOverview => Ok(ServiceReply::NetworkOverview(Box::new(
             build_network_overview(ctx)?,
         ))),
-        ServiceOperation::ApplyFirewallRule { draft } => apply_firewall(ctx, draft),
+        ServiceOperation::ApplyFirewallRule { draft } => apply_firewall(ctx, &draft),
         ServiceOperation::DeleteFirewallRule {
             id,
             expected_revision,
@@ -85,17 +87,10 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
 fn build_network_overview(ctx: &ServiceContext) -> Result<NetworkOverview, ApiError> {
     let profiles = query_firewall_profiles();
     let stored_rules = ctx.storage.list_firewall_rules().map_err(map_storage_err)?;
-    let live_windows = list_owned_firewall_rules();
-    let rules = stored_rules
-        .into_iter()
-        .map(|mut r| {
-            let expected_name = shieldplus_windows::network::scoped_rule_name(&r.name);
-            r.applied_in_windows = live_windows
-                .iter()
-                .any(|w| w.name.eq_ignore_ascii_case(&expected_name));
-            r
-        })
-        .collect();
+    let rules = match list_owned_firewall_rules_checked() {
+        Ok(live_windows) => reconcile_live_firewall_rules(ctx, stored_rules, live_windows)?,
+        Err(_) => stored_rules,
+    };
     let connections = list_active_connections(128);
     let dns = build_dns_status(ctx)?;
     let browser_extension = detect_browser_extension(ctx);
@@ -108,9 +103,55 @@ fn build_network_overview(ctx: &ServiceContext) -> Result<NetworkOverview, ApiEr
     })
 }
 
+fn reconcile_live_firewall_rules(
+    ctx: &ServiceContext,
+    stored: Vec<FirewallRuleEntry>,
+    live_windows: Vec<FirewallRuleEntry>,
+) -> Result<Vec<FirewallRuleEntry>, ApiError> {
+    let mut reconciled_names = Vec::new();
+    for live in live_windows {
+        let display_name = live
+            .name
+            .strip_prefix(OWNED_RULE_PREFIX)
+            .unwrap_or(&live.name)
+            .trim()
+            .to_owned();
+        if display_name.is_empty() {
+            continue;
+        }
+        reconciled_names.push(scoped_rule_name(&display_name).to_ascii_lowercase());
+        let existing = stored
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(&display_name));
+        let entry = FirewallRuleEntry {
+            id: existing.map_or_else(|| format!("fw-{}", Uuid::new_v4()), |s| s.id.clone()),
+            name: display_name,
+            application_path: live.application_path,
+            direction: live.direction,
+            action: live.action,
+            profile: live.profile,
+            protocol: live.protocol,
+            port: live.port,
+            enabled: live.enabled,
+            revision: existing.map_or(1, |s| s.revision),
+            owned_by_shieldplus: true,
+            applied_in_windows: true,
+        };
+        let _ = ctx.storage.upsert_firewall_rule(&entry);
+    }
+
+    for stale in stored {
+        let expected_scoped = scoped_rule_name(&stale.name).to_ascii_lowercase();
+        if !reconciled_names.contains(&expected_scoped) {
+            let _ = ctx.storage.delete_firewall_rule(&stale.id);
+        }
+    }
+    ctx.storage.list_firewall_rules().map_err(map_storage_err)
+}
+
 fn apply_firewall(
     ctx: &ServiceContext,
-    draft: FirewallRuleDraft,
+    draft: &FirewallRuleDraft,
 ) -> Result<ServiceReply, ApiError> {
     if draft.name.trim().is_empty() {
         return Err(ApiError {
@@ -118,6 +159,27 @@ fn apply_firewall(
             message: "Firewall rule name is required.".to_owned(),
         });
     }
+    let normalized_protocol = match draft.protocol.trim().to_ascii_uppercase().as_str() {
+        "TCP" => "TCP".to_owned(),
+        "UDP" => "UDP".to_owned(),
+        _ => "ANY".to_owned(),
+    };
+    let clean_port = match draft.port.as_deref() {
+        Some(raw) => sanitize_firewall_port_spec(raw).map_err(|msg| ApiError {
+            code: ApiErrorCode::InvalidInput,
+            message: msg,
+        })?,
+        None => None,
+    };
+    if clean_port.is_some() && normalized_protocol == "ANY" {
+        return Err(ApiError {
+            code: ApiErrorCode::InvalidInput,
+            message: "Select TCP or UDP protocol when specifying a port.".to_owned(),
+        });
+    }
+    let display_app = normalize_firewall_application_path(&draft.application_path)
+        .unwrap_or_else(|| "*".to_owned());
+
     let existing = ctx.storage.list_firewall_rules().map_err(map_storage_err)?;
     let target_id = draft
         .id
@@ -141,12 +203,12 @@ fn apply_firewall(
     let entry = FirewallRuleEntry {
         id: target_id,
         name: draft.name.trim().to_owned(),
-        application_path: draft.application_path.trim().to_owned(),
+        application_path: display_app,
         direction: draft.direction,
         action: draft.action,
         profile: draft.profile,
-        protocol: draft.protocol,
-        port: draft.port,
+        protocol: normalized_protocol,
+        port: clean_port,
         enabled: draft.enabled,
         revision: next_rev,
         owned_by_shieldplus: true,
@@ -571,4 +633,226 @@ pub fn compare_versions(installed: &str, fixed: &str) -> Option<Ordering> {
         }
     }
     Some(Ordering::Equal)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ElevatedCliCommand {
+    FirewallApply(FirewallRuleEntry),
+    FirewallRemove { name: String },
+    FirewallRollback,
+    SyncHosts { enabled: bool, domains: Vec<String> },
+}
+
+/// Parses strictly typed, non-shell elevated CLI flags passed when UAC elevation (`runas`) runs
+/// `shieldplus-service.exe` for a one-shot firewall or hosts update.
+///
+/// # Errors
+/// Returns an error string when required flags are missing or fail strict domain/port/enum validation.
+#[must_use]
+pub fn parse_elevated_cli_args(args: &[String]) -> Option<Result<ElevatedCliCommand, String>> {
+    let first = args.first()?.as_str();
+    match first {
+        "--elevated-firewall-apply" => Some(parse_elevated_firewall_apply(&args[1..])),
+        "--elevated-firewall-remove" => Some(parse_elevated_firewall_remove(&args[1..])),
+        "--elevated-firewall-rollback" => Some(Ok(ElevatedCliCommand::FirewallRollback)),
+        "--elevated-sync-hosts" => Some(parse_elevated_sync_hosts(&args[1..])),
+        _ => None,
+    }
+}
+
+/// Executes one-shot elevated `ShieldPlus` Windows Firewall or hosts sinkhole helper commands.
+#[must_use]
+pub fn run_elevated_cli_helper(args: &[String]) -> Option<Result<(), String>> {
+    let parsed = parse_elevated_cli_args(args)?;
+    let cmd = match parsed {
+        Ok(c) => c,
+        Err(e) => return Some(Err(e)),
+    };
+    Some(match cmd {
+        ElevatedCliCommand::FirewallApply(entry) => apply_owned_firewall_rule(&entry),
+        ElevatedCliCommand::FirewallRemove { name } => remove_owned_firewall_rule(&name),
+        ElevatedCliCommand::FirewallRollback => rollback_owned_firewall_rules().map(|_| ()),
+        ElevatedCliCommand::SyncHosts { enabled, domains } => {
+            sync_hosts_sinkhole(enabled, &domains).map_err(|e| e.message)
+        }
+    })
+}
+
+fn read_flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    let pos = args.iter().position(|a| a == flag)?;
+    args.get(pos + 1).map(String::as_str)
+}
+
+fn parse_elevated_firewall_apply(args: &[String]) -> Result<ElevatedCliCommand, String> {
+    let name = read_flag_value(args, "--name")
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 160 && !s.chars().any(char::is_control))
+        .ok_or_else(|| "Missing or invalid --name".to_owned())?
+        .to_owned();
+    let raw_app = read_flag_value(args, "--app").unwrap_or("*");
+    if raw_app.chars().any(char::is_control) {
+        return Err("Invalid control character in --app".to_owned());
+    }
+    let application_path =
+        normalize_firewall_application_path(raw_app).unwrap_or_else(|| "*".to_owned());
+    let direction = match read_flag_value(args, "--direction")
+        .unwrap_or("outbound")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "inbound" => FirewallDirection::Inbound,
+        "outbound" => FirewallDirection::Outbound,
+        other => return Err(format!("Unsupported --direction '{other}'")),
+    };
+    let action = match read_flag_value(args, "--action")
+        .unwrap_or("block")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "allow" => FirewallAction::Allow,
+        "block" => FirewallAction::Block,
+        other => return Err(format!("Unsupported --action '{other}'")),
+    };
+    let profile = match read_flag_value(args, "--profile")
+        .unwrap_or("all")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "domain" => FirewallProfile::Domain,
+        "private" => FirewallProfile::Private,
+        "public" => FirewallProfile::Public,
+        "all" => FirewallProfile::All,
+        other => return Err(format!("Unsupported --profile '{other}'")),
+    };
+    let protocol = match read_flag_value(args, "--protocol")
+        .unwrap_or("ANY")
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "TCP" => "TCP".to_owned(),
+        "UDP" => "UDP".to_owned(),
+        "ANY" => "ANY".to_owned(),
+        other => return Err(format!("Unsupported --protocol '{other}'")),
+    };
+    let port = match read_flag_value(args, "--port") {
+        Some(raw) => sanitize_firewall_port_spec(raw)?,
+        None => None,
+    };
+    if port.is_some() && protocol == "ANY" {
+        return Err("Protocol must be TCP or UDP when --port is specified.".to_owned());
+    }
+    let enabled = match read_flag_value(args, "--enabled").unwrap_or("true") {
+        "true" => true,
+        "false" => false,
+        other => return Err(format!("Unsupported --enabled '{other}'")),
+    };
+
+    Ok(ElevatedCliCommand::FirewallApply(FirewallRuleEntry {
+        id: String::new(),
+        name,
+        application_path,
+        direction,
+        action,
+        profile,
+        protocol,
+        port,
+        enabled,
+        revision: 1,
+        owned_by_shieldplus: true,
+        applied_in_windows: true,
+    }))
+}
+
+fn parse_elevated_firewall_remove(args: &[String]) -> Result<ElevatedCliCommand, String> {
+    let name = read_flag_value(args, "--name")
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 160 && !s.chars().any(char::is_control))
+        .ok_or_else(|| "Missing or invalid --name".to_owned())?
+        .to_owned();
+    Ok(ElevatedCliCommand::FirewallRemove { name })
+}
+
+fn parse_elevated_sync_hosts(args: &[String]) -> Result<ElevatedCliCommand, String> {
+    let enabled = match read_flag_value(args, "--enabled").unwrap_or("false") {
+        "true" => true,
+        "false" => false,
+        other => return Err(format!("Unsupported --enabled '{other}'")),
+    };
+    let mut domains = Vec::new();
+    if let Some(csv) = read_flag_value(args, "--domains") {
+        for raw in csv.split(',') {
+            let d = raw.trim().to_ascii_lowercase();
+            if d.is_empty() {
+                continue;
+            }
+            if !d.contains('.')
+                || d == "localhost"
+                || d.len() > 253
+                || !d
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            {
+                return Err(format!("Rejected unsafe domain '{d}' for hosts sync."));
+            }
+            domains.push(d);
+        }
+    }
+    Ok(ElevatedCliCommand::SyncHosts { enabled, domains })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ElevatedCliCommand, parse_elevated_cli_args};
+    use shieldplus_contracts::network::{FirewallAction, FirewallDirection, FirewallProfile};
+
+    #[test]
+    fn parses_typed_elevated_firewall_and_hosts_cli_strictly() {
+        let apply_args: Vec<String> = [
+            "--elevated-firewall-apply",
+            "--name",
+            "Block Telemetry",
+            "--app",
+            "*",
+            "--direction",
+            "outbound",
+            "--action",
+            "block",
+            "--profile",
+            "all",
+            "--protocol",
+            "TCP",
+            "--port",
+            "443",
+            "--enabled",
+            "true",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let Some(Ok(ElevatedCliCommand::FirewallApply(rule))) =
+            parse_elevated_cli_args(&apply_args)
+        else {
+            panic!("expected FirewallApply");
+        };
+        assert_eq!(rule.name, "Block Telemetry");
+        assert_eq!(rule.application_path, "*");
+        assert_eq!(rule.direction, FirewallDirection::Outbound);
+        assert_eq!(rule.action, FirewallAction::Block);
+        assert_eq!(rule.profile, FirewallProfile::All);
+        assert_eq!(rule.protocol, "TCP");
+        assert_eq!(rule.port.as_deref(), Some("443"));
+        assert!(rule.enabled);
+
+        let bad_hosts: Vec<String> = [
+            "--elevated-sync-hosts",
+            "--enabled",
+            "true",
+            "--domains",
+            "evil.test\n127.0.0.1 bank.com",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert!(matches!(parse_elevated_cli_args(&bad_hosts), Some(Err(_))));
+    }
 }

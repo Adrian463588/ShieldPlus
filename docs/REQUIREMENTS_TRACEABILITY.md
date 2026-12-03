@@ -158,3 +158,6 @@ See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for deta
 | E15-F04 | S13 | Actionable Cleanup workflow (`Analyze -> Categories -> Clean -> Dialog Confirm -> Results`) (`BUG-007`) | TC-E15-F04 | VERIFIED |
 | E15-F05 | S13 | Clean Crayon v2 visual polish, Light/Dark, EN/ID & Playwright responsive QA (`BUG-008`) | TC-E15-F05 | VERIFIED |
 | E15-F06 | S13 | Native E2E suite, Revision 15 evidence, CI/PR green & `v0.1.0-alpha.3` release (`BUG-009`, `BUG-010`) | TC-E15-F06 | VERIFIED |
+| E16-F01 | S14 | Version-scoped per-user Named Pipe, auto-connect, idempotent multi-scan (up to 4) & worker unwind guard | TC-E16-F01 | VERIFIED |
+| E16-F02 | S14 | Windows Firewall wildcard/port COM fixes, native UAC `"runas"` helper, SQLite reconciliation & UI protocol/port/toggle/quick-block | TC-E16-F02 | VERIFIED |
+| E16-F03 | S14 | Ollama `/api/tags` fast discovery, `think: false` for thinking models, HTTP 400 fallback, inline model switcher & rich telemetry summaries | TC-E16-F03 | VERIFIED |

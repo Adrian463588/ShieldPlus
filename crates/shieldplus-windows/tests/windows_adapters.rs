@@ -220,3 +220,45 @@ fn sprint13_scan_drives_and_winhttp_allowlist() {
     assert_eq!(port, 443);
     assert_eq!(path, "/repos/Adrian463588/ShieldPlus/releases?per_page=10");
 }
+
+#[test]
+fn sprint14_firewall_normalization_port_validation_and_arg_quoting() {
+    use shieldplus_windows::network::{
+        format_windows_command_arg, normalize_firewall_application_path,
+        sanitize_firewall_port_spec,
+    };
+
+    // Wildcard '*' or 'any' or empty must map to None so COM SetApplicationName is omitted.
+    assert_eq!(normalize_firewall_application_path("*"), None);
+    assert_eq!(normalize_firewall_application_path("  *  "), None);
+    assert_eq!(normalize_firewall_application_path("ANY"), None);
+    assert_eq!(normalize_firewall_application_path(""), None);
+    assert_eq!(
+        normalize_firewall_application_path(r" C:\Program Files\App\app.exe "),
+        Some(r"C:\Program Files\App\app.exe".to_owned())
+    );
+
+    // Port spec accepts digits, ranges, and comma lists, rejecting arbitrary text or injection.
+    assert_eq!(
+        sanitize_firewall_port_spec("443"),
+        Ok(Some("443".to_owned()))
+    );
+    assert_eq!(
+        sanitize_firewall_port_spec("80, 443, 8000-8080"),
+        Ok(Some("80,443,8000-8080".to_owned()))
+    );
+    assert_eq!(sanitize_firewall_port_spec(""), Ok(None));
+    assert_eq!(sanitize_firewall_port_spec("*"), Ok(None));
+    assert!(sanitize_firewall_port_spec("443; calc.exe").is_err());
+
+    // Windows CreateProcess/ShellExecute argument quoting preserves paths with spaces safely.
+    assert_eq!(
+        format_windows_command_arg(r"C:\Program Files\App\app.exe"),
+        "\"C:\\Program Files\\App\\app.exe\""
+    );
+    assert_eq!(
+        format_windows_command_arg("Block Telemetry"),
+        "\"Block Telemetry\""
+    );
+    assert_eq!(format_windows_command_arg("simple"), "simple");
+}

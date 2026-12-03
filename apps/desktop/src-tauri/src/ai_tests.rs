@@ -207,6 +207,7 @@ fn mock_ollama_discovery_compatibility_stream_and_cloud_auth_work() {
                 language: AssistantLanguage::En,
                 max_context_tokens: 3072,
                 allow_tools: true,
+                disable_thinking: false,
                 recent_turns: &[],
                 cancel: &cancel,
             },
@@ -236,4 +237,179 @@ fn mock_ollama_discovery_compatibility_stream_and_cloud_auth_work() {
         );
         drop(server);
     });
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn sprint14_ollama_fast_tags_think_false_400_fallback_and_rich_summaries() {
+    use shieldplus_contracts::{
+        ipc::ServiceReply,
+        network::{
+            BrowserExtensionStatus, DnsProtectionStatus, FirewallProfile, FirewallProfileStatus,
+            NetworkOverview,
+        },
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let show_calls = Arc::new(AtomicUsize::new(0));
+    let seen_think_false = Arc::new(AtomicBool::new(false));
+    let chat_attempts = Arc::new(AtomicUsize::new(0));
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind sprint14 mock ollama");
+    let addr = listener.local_addr().expect("local addr");
+    let endpoint = format!("http://{addr}");
+
+    let show_c = Arc::clone(&show_calls);
+    let think_c = Arc::clone(&seen_think_false);
+    let attempts_c = Arc::clone(&chat_attempts);
+
+    let server = thread::spawn(move || {
+        for _ in 0..8 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut buf = [0_u8; 8192];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first_line = req.lines().next().unwrap_or("");
+            let (status, ct, body) = if first_line.starts_with("GET /api/version") {
+                (
+                    "200 OK",
+                    "application/json",
+                    r#"{"version":"0.40.19"}"#.to_owned(),
+                )
+            } else if first_line.starts_with("GET /api/tags") {
+                (
+                    "200 OK",
+                    "application/json",
+                    r#"{"models":[{"name":"heavy-9b:latest","size":9500000000,"capabilities":["completion","thinking"]},{"name":"gemma4:e2b","size":4500000000,"capabilities":["completion","tools","thinking"]}]}"#
+                        .to_owned(),
+                )
+            } else if first_line.starts_with("GET /api/ps") {
+                ("200 OK", "application/json", r#"{"models":[]}"#.to_owned())
+            } else if first_line.starts_with("POST /api/show") {
+                show_c.fetch_add(1, Ordering::SeqCst);
+                (
+                    "200 OK",
+                    "application/json",
+                    r#"{"capabilities":["completion"]}"#.to_owned(),
+                )
+            } else if first_line.starts_with("POST /api/chat") {
+                let attempt = attempts_c.fetch_add(1, Ordering::SeqCst);
+                if req.contains("\"think\":false") {
+                    think_c.store(true, Ordering::SeqCst);
+                }
+                if attempt == 0 && req.contains("\"tools\"") {
+                    (
+                        "400 Bad Request",
+                        "application/json",
+                        r#"{"error":"model does not support tools"}"#.to_owned(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        "application/x-ndjson",
+                        "{\"message\":{\"content\":\"Ready and protected.\"},\"done\":true}\n"
+                            .to_owned(),
+                    )
+                }
+            } else {
+                (
+                    "404 Not Found",
+                    "application/json",
+                    r#"{"error":"not found"}"#.to_owned(),
+                )
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    tauri::async_runtime::block_on(async {
+        let status = discover_ollama_at(&endpoint, false).await;
+        assert_eq!(
+            show_calls.load(Ordering::SeqCst),
+            0,
+            "must use /api/tags capabilities without /api/show"
+        );
+        assert_eq!(status.active_model.as_deref(), Some("gemma4:e2b"));
+        assert!(
+            status
+                .local_models
+                .iter()
+                .any(|m| m.name == "gemma4:e2b" && m.capabilities.contains(&"thinking".to_owned()))
+        );
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut streamed = String::new();
+        let out = stream_ollama_chat_at(
+            &ChatStreamParams {
+                endpoint: &endpoint,
+                model: "gemma4:e2b",
+                user_message: "Halo ShieldPlus",
+                language: AssistantLanguage::Id,
+                max_context_tokens: 3072,
+                allow_tools: true,
+                disable_thinking: true,
+                recent_turns: &[],
+                cancel: &cancel,
+            },
+            |tok| streamed.push_str(tok),
+        )
+        .await
+        .expect("chat must auto-retry without tools on HTTP 400");
+        assert!(seen_think_false.load(Ordering::SeqCst));
+        assert_eq!(chat_attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(out.full_text, "Ready and protected.");
+    });
+
+    let fw_intent =
+        classify_deterministic_intent("Periksa status firewall", None).expect("firewall intent");
+    assert_eq!(fw_intent.kind, AssistantActionKind::GetNetworkOverview);
+    assert!(!fw_intent.requires_confirmation);
+
+    let upd_intent =
+        classify_deterministic_intent("Check for updates", None).expect("update intent");
+    assert_eq!(upd_intent.kind, AssistantActionKind::GetUpdateStatus);
+    assert!(!upd_intent.requires_confirmation);
+
+    let summary = crate::assistant::format_action_reply_summary(
+        AssistantActionKind::GetNetworkOverview,
+        &ServiceReply::NetworkOverview(Box::new(NetworkOverview {
+            profiles: vec![FirewallProfileStatus {
+                profile: FirewallProfile::Private,
+                enabled: Some(true),
+                inbound_default: "Block".to_owned(),
+                outbound_default: "Allow".to_owned(),
+                source: "INetFwPolicy2".to_owned(),
+            }],
+            rules: Vec::new(),
+            connections: Vec::new(),
+            dns: DnsProtectionStatus {
+                enabled: true,
+                hosts_sinkhole_active: false,
+                feed_version: None,
+                feed_updated_at_unix_seconds: None,
+                blocked_domains_count: 12,
+                custom_rules: Vec::new(),
+                doh_limitation_note: String::new(),
+                resolver_status: "Active".to_owned(),
+            },
+            browser_extension: BrowserExtensionStatus {
+                bundle_available: true,
+                bundle_path: None,
+                connected_browsers: Vec::new(),
+                https_mitm_disabled: true,
+                status_label: "Ready".to_owned(),
+                limitation_note: String::new(),
+            },
+        })),
+    );
+    assert!(summary.contains("Private: On"));
+    assert!(summary.contains("12 blocked domains"));
+    drop(server);
 }

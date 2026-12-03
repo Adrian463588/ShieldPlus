@@ -726,3 +726,92 @@ fn wait_for_scan_report(pipe: &str, job_id: &str) -> shieldplus_contracts::scan:
     }
     panic!("timed out waiting for scan report {job_id}");
 }
+
+#[test]
+fn sprint14_versioned_pipe_and_idempotent_multi_scan_never_block_user() {
+    use shieldplus_service::config::user_session_pipe_name;
+
+    // 1. Per-user local session pipe includes sanitized crate version so upgrades never hijack stale services.
+    let pipe_for_sid = user_session_pipe_name("S-1-5-21-1000");
+    let expected_ver: String = env!("CARGO_PKG_VERSION")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    assert!(
+        pipe_for_sid.contains(&expected_ver),
+        "expected versioned pipe '{pipe_for_sid}' to include '{expected_ver}'"
+    );
+
+    // 2. RuntimeStatus exposes service_version matching CARGO_PKG_VERSION, and duplicate active scan returns existing job cleanly.
+    let data_dir = TempDir::new().expect("data dir");
+    let work_dir = TempDir::new().expect("work dir");
+    let (dir_a, dir_b) = setup_sprint13_scan_fixtures(&work_dir);
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+
+    let ServiceReply::RuntimeStatus(status) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::GetRuntimeStatus,
+    )
+    .expect("runtime status") else {
+        panic!("expected RuntimeStatus");
+    };
+    assert_eq!(
+        status.service_version.as_deref(),
+        Some(env!("CARGO_PKG_VERSION"))
+    );
+
+    let req_a = ScanRequest {
+        mode: ScanMode::Custom,
+        targets: vec![dir_a.to_string_lossy().into_owned()],
+        use_smart_cache: false,
+    };
+    let req_b = ScanRequest {
+        mode: ScanMode::Custom,
+        targets: vec![dir_b.to_string_lossy().into_owned()],
+        use_smart_cache: false,
+    };
+    let ServiceReply::MaybeScanProgress(Some(job_a1)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::StartScan {
+            request: req_a.clone(),
+        },
+    )
+    .expect("first start A") else {
+        panic!("expected progress A1");
+    };
+    // Re-launching the exact same active scan focuses existing job cleanly instead of returning a busy error.
+    let ServiceReply::MaybeScanProgress(Some(job_a2)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::StartScan { request: req_a },
+    )
+    .expect("re-clicking active scan A must not error") else {
+        panic!("expected progress A2");
+    };
+    assert_eq!(job_a1.job_id, job_a2.job_id);
+
+    // Distinct target still launches concurrently alongside job A.
+    let ServiceReply::MaybeScanProgress(Some(job_b)) = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::StartScan { request: req_b },
+    )
+    .expect("start distinct scan B") else {
+        panic!("expected progress B");
+    };
+    assert_ne!(job_a1.job_id, job_b.job_id);
+
+    let _ = wait_for_scan_report(&pipe, &job_a1.job_id);
+    let _ = wait_for_scan_report(&pipe, &job_b.job_id);
+    host.shutdown();
+}

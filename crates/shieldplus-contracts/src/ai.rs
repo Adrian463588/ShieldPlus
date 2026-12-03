@@ -111,6 +111,8 @@ pub enum AssistantActionKind {
     ApproveIntegrityBaseline,
     CheckIntegrityBaselines,
     GetProtectionOverview,
+    GetNetworkOverview,
+    GetUpdateStatus,
     GetLastScan,
     GetStorageAnalysis,
     GetHardwareMetrics,

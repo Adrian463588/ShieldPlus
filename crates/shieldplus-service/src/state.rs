@@ -32,7 +32,7 @@ use uuid::Uuid;
 
 use crate::config::{ServiceConfig, ServiceRuntimeMode};
 
-const MAX_CONCURRENT_SCANS: usize = 3;
+const MAX_CONCURRENT_SCANS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct ActiveScanHandle {
@@ -332,6 +332,7 @@ impl ServiceContext {
             usb_protection_ready: usb_ready,
             firewall_active,
             resource_profile,
+            service_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
         }
     }
 
@@ -376,8 +377,8 @@ impl ServiceContext {
             .map_err(|_| "Scan mutex poisoned".to_owned())?;
         active_guard.retain(|h| is_active_scan_status(h.progress.status));
 
-        if active_guard.iter().any(|h| h.dedup_key == dedup_key) {
-            return Err("A scan with the same mode and targets is already in progress.".to_owned());
+        if let Some(existing) = active_guard.iter().find(|h| h.dedup_key == dedup_key) {
+            return Ok(existing.progress.clone());
         }
         if active_guard.len() >= MAX_CONCURRENT_SCANS {
             return Err(format!(
@@ -435,6 +436,7 @@ impl ServiceContext {
         Ok(initial)
     }
 
+    #[allow(clippy::too_many_lines)]
     pub fn execute_scan_job(
         &self,
         job_id: &str,
@@ -442,6 +444,22 @@ impl ServiceContext {
         paused: &Arc<AtomicBool>,
         cancelled: &Arc<AtomicBool>,
     ) -> ScanReport {
+        struct ActiveScanCleanupGuard<'a> {
+            active_scans: &'a Mutex<Vec<ActiveScanHandle>>,
+            job_id: String,
+        }
+        impl Drop for ActiveScanCleanupGuard<'_> {
+            fn drop(&mut self) {
+                if let Ok(mut guard) = self.active_scans.lock() {
+                    guard.retain(|h| h.job_id != self.job_id);
+                }
+            }
+        }
+        let _cleanup_guard = ActiveScanCleanupGuard {
+            active_scans: &self.active_scans,
+            job_id: job_id.to_owned(),
+        };
+
         let clamav = self.discover_clamav();
         let loaded_yara = self.load_yara();
         let yara_ref = loaded_yara.as_ref().map(|(s, _)| s);

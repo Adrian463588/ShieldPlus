@@ -103,20 +103,25 @@ impl ServiceConfig {
     }
 }
 
-/// Derives the per-user local session pipe name bound to a sanitized Windows SID.
+/// Derives the version-scoped per-user local session pipe name bound to a sanitized Windows SID.
+/// Scoping by crate version prevents upgraded desktop binaries from accidentally attaching to a stale
+/// older `shieldplus-service.exe` left running from a previous release.
 #[must_use]
 pub fn user_session_pipe_name(sid: &str) -> String {
-    let sanitized: String = sid
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    format!(r"\\.\pipe\ShieldPlusUser-{sanitized}")
+    let sanitize = |raw: &str| -> String {
+        raw.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    };
+    let sanitized_sid = sanitize(sid);
+    let sanitized_ver = sanitize(env!("CARGO_PKG_VERSION"));
+    format!(r"\\.\pipe\ShieldPlusUser-{sanitized_sid}-v{sanitized_ver}")
 }
 
 fn resolve_writable_data_dir(local_session: bool, scm_state_dir: Option<PathBuf>) -> PathBuf {
