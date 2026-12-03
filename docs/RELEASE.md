@@ -1,5 +1,19 @@
 # Build, update and release
 
+## Ready-to-use alpha installer and portable bundle (`0.1.0-alpha.2`)
+
+Run from the repository root on Windows x64 (`pwsh` or Windows PowerShell 5.1):
+
+```powershell
+npm --prefix apps/desktop ci
+.\scripts\build-release.ps1
+node .\scripts\generate-sbom.mjs target/release-evidence
+```
+
+This builds `shieldplus-service.exe`, `shieldplus-desktop.exe`, the NSIS per-user installer `target/release/bundle/nsis/ShieldPlus_<version>_x64-setup.exe`, and a self-contained portable folder/archive `target/release/bundle/portable/ShieldPlus_<version>_x64-portable.zip` containing both executables alongside `resources/` (`rules/`, `feeds/`), `extensions/shieldplus-browser/`, `LICENSE`, `README.md`, and `SHA256SUMS.txt`. `shieldplus-desktop.exe` automatically discovers `shieldplus-service.exe`, rules, feeds, and the browser extension in its own directory when launched from the portable folder.
+
+Pushing a `v*` Git tag triggers [the release workflow](../.github/workflows/release.yml) to build, test, generate `SHA256SUMS.txt`, `BUNDLED-RESOURCES.sha256`, `sbom-spdx.json`, and `LICENSE-THIRD-PARTY.md`, and publish pre-release assets. Builds remain unsigned alpha packages until EV Authenticode signing completes.
+
 ## Sprint 0 development installer
 
 From the repository root on Windows x64, run `npm --prefix apps/desktop ci` and `npm --prefix apps/desktop run tauri:foundation`. The NSIS installer is generated under `target/release/bundle/nsis/`. The foundation profile uses a separate application identifier and installs for the current user as **ShieldPlus Foundation**. It requires WebView2 to be installed before setup. Setup does not fetch WebView2, register a Windows service, or install a scanner. The installer is unsigned and for development testing.
