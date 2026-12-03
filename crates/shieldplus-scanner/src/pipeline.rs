@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use shieldplus_contracts::scan::{
@@ -43,7 +43,7 @@ struct CandidateFile {
     path: PathBuf,
     path_str: String,
     identity: FileIdentity,
-    sha256: String,
+    sha256: Option<String>,
 }
 
 /// Resolves standard high-risk Windows user targets for Quick Scan when none are explicitly passed.
@@ -115,7 +115,7 @@ pub fn run_scan_pipeline(
     let exclusions = storage.list_exclusions().unwrap_or_default();
     let use_cache = request.use_smart_cache || request.mode == ScanMode::Smart;
 
-    let mut acc = ScanAccumulator::new(job_id, request.mode);
+    let mut acc = ScanAccumulator::new(job_id, request.mode, started_at, targets.clone());
 
     if targets.is_empty() {
         acc.error_files += 1;
@@ -132,10 +132,17 @@ pub fn run_scan_pipeline(
             None,
             None,
             config.yara_generation.clone(),
-            targets,
-            started_at,
         );
     }
+
+    acc.emit(
+        &mut on_progress,
+        ScanJobStatus::Preparing,
+        Some("Discovering files..."),
+        None,
+        None,
+        None,
+    );
 
     let discovered = collect_candidate_paths(
         &targets,
@@ -148,19 +155,29 @@ pub fn run_scan_pipeline(
     );
 
     let total_files = discovered.len() as u64;
-    let mut scan_queue = Vec::new();
-    let mut yara_detected_paths = HashSet::new();
+    acc.files_discovered = total_files;
 
-    for path in discovered {
+    if cancelled.load(Ordering::Relaxed) {
+        return acc.finish_cancelled(config, yara.is_some());
+    }
+
+    let mut scan_queue = Vec::with_capacity(discovered.len());
+    let mut sha_map: HashMap<String, String> = HashMap::new();
+    let mut yara_detected_paths = HashSet::new();
+    let mut last_prep_emit = Instant::now();
+
+    for (idx, path) in discovered.into_iter().enumerate() {
         if wait_if_paused_or_cancelled(paused, cancelled, config.pause_poll_interval, || {
             acc.emit(
                 &mut on_progress,
                 ScanJobStatus::Paused,
+                Some("Paused"),
                 None,
                 Some(total_files),
+                None,
             );
         }) {
-            return acc.finish_cancelled(config, targets, started_at, yara.is_some());
+            return acc.finish_cancelled(config, yara.is_some());
         }
 
         let path_str = path.to_string_lossy().into_owned();
@@ -174,22 +191,31 @@ pub fn run_scan_pipeline(
             continue;
         };
 
-        let Ok((sha256, file_size)) = hash_bounded_file(&path, &identity) else {
+        if identity.size_bytes > MAX_YARA_FILE_BYTES {
             acc.skipped_files += 1;
             acc.push_issue(
                 ScanIssueKind::Skipped,
                 Some(path_str),
-                "File skipped due to I/O, lock, or size limit.",
+                "File skipped because it exceeds the 64 MiB scan limit.",
             );
-            continue;
-        };
-
-        if is_sha256_excluded(&sha256, &exclusions) {
             continue;
         }
 
-        if use_cache
-            && matches!(
+        let mut cached_sha = None;
+        if use_cache {
+            let Ok((sha256, file_size)) = hash_bounded_file(&path, &identity) else {
+                acc.skipped_files += 1;
+                acc.push_issue(
+                    ScanIssueKind::Skipped,
+                    Some(path_str),
+                    "File skipped due to I/O or file lock.",
+                );
+                continue;
+            };
+            if is_sha256_excluded(&sha256, &exclusions) {
+                continue;
+            }
+            if matches!(
                 storage.lookup_smart_cache(
                     &format!("{}:{}", identity.volume_serial, identity.file_index),
                     file_size,
@@ -198,30 +224,63 @@ pub fn run_scan_pipeline(
                     &config.generation_key,
                 ),
                 Ok(Some(ScanVerdict::Clean))
-            )
-        {
-            acc.scanned_files += 1;
-            acc.cached_files += 1;
-            acc.emit(
-                &mut on_progress,
-                ScanJobStatus::Running,
-                Some(path_str),
-                Some(total_files),
-            );
-            continue;
+            ) {
+                acc.scanned_files += 1;
+                acc.cached_files += 1;
+                acc.emit(
+                    &mut on_progress,
+                    ScanJobStatus::Running,
+                    Some("Checking files via smart scan cache"),
+                    Some(path_str),
+                    Some(total_files),
+                    Some("Smart cache"),
+                );
+                continue;
+            }
+            sha_map.insert(path_str.to_ascii_lowercase(), sha256.clone());
+            cached_sha = Some(sha256);
+
+            if idx % 20 == 0 || last_prep_emit.elapsed() >= Duration::from_millis(120) {
+                last_prep_emit = Instant::now();
+                acc.emit(
+                    &mut on_progress,
+                    ScanJobStatus::Preparing,
+                    Some("Checking smart scan cache..."),
+                    Some(path_str.clone()),
+                    Some(total_files),
+                    Some("Smart cache"),
+                );
+            }
         }
 
         scan_queue.push(CandidateFile {
             path,
             path_str,
             identity,
-            sha256,
+            sha256: cached_sha,
         });
     }
+
+    acc.emit(
+        &mut on_progress,
+        ScanJobStatus::Running,
+        Some("Scanning files..."),
+        scan_queue.first().map(|c| c.path_str.clone()),
+        Some(total_files),
+        Some(if clamav.is_some() && yara.is_some() {
+            "YARA-X + ClamAV"
+        } else if yara.is_some() {
+            "YARA-X"
+        } else {
+            "ClamAV"
+        }),
+    );
 
     let yara_outcome = run_yara_phase(
         yara,
         &scan_queue,
+        &exclusions,
+        &mut sha_map,
         &mut acc,
         &mut yara_detected_paths,
         paused,
@@ -232,14 +291,17 @@ pub fn run_scan_pipeline(
     );
 
     if cancelled.load(Ordering::Relaxed) {
-        return acc.finish_cancelled(config, targets, started_at, yara.is_some());
+        return acc.finish_cancelled(config, yara.is_some());
     }
 
     let (clamav_outcome, engine_version, sig_version, sig_built_at) = run_clamav_phase(
         clamav,
         &scan_queue,
+        &exclusions,
+        &mut sha_map,
         config,
         &mut acc,
+        paused,
         cancelled,
         total_files,
         &mut on_progress,
@@ -272,12 +334,10 @@ pub fn run_scan_pipeline(
         sig_version,
         sig_built_at,
         config.yara_generation.clone(),
-        targets,
-        started_at,
     );
 
     if report.verdict == ScanVerdict::Clean && ended_status == ScanJobStatus::Completed {
-        cache_verified_clean_files(storage, &scan_queue, &config.generation_key);
+        cache_verified_clean_files(storage, &scan_queue, &sha_map, &config.generation_key);
     }
 
     report
@@ -286,7 +346,11 @@ pub fn run_scan_pipeline(
 struct ScanAccumulator {
     job_id: String,
     mode: ScanMode,
+    started_at: u64,
+    targets: Vec<String>,
+    files_discovered: u64,
     scanned_files: u64,
+    files_analyzed: u64,
     skipped_files: u64,
     detected_files: u64,
     error_files: u64,
@@ -297,11 +361,15 @@ struct ScanAccumulator {
 }
 
 impl ScanAccumulator {
-    fn new(job_id: &str, mode: ScanMode) -> Self {
+    fn new(job_id: &str, mode: ScanMode, started_at: u64, targets: Vec<String>) -> Self {
         Self {
             job_id: job_id.to_owned(),
             mode,
+            started_at,
+            targets,
+            files_discovered: 0,
             scanned_files: 0,
+            files_analyzed: 0,
             skipped_files: 0,
             detected_files: 0,
             error_files: 0,
@@ -338,30 +406,34 @@ impl ScanAccumulator {
         &self,
         cb: &mut impl FnMut(ScanProgress),
         status: ScanJobStatus,
+        status_detail: Option<&str>,
         current_path: Option<String>,
         total_files: Option<u64>,
+        engine_label: Option<&str>,
     ) {
         cb(ScanProgress {
             job_id: self.job_id.clone(),
             status,
+            status_detail: status_detail.map(str::to_owned),
             mode: self.mode,
             current_path,
             scanned_files: self.scanned_files,
+            files_discovered: self.files_discovered,
+            files_analyzed: self.files_analyzed,
             skipped_files: self.skipped_files,
             detected_files: self.detected_files,
+            quarantined_files: 0,
+            failed_quarantines: 0,
             error_files: self.error_files,
             cached_files: self.cached_files,
             total_files,
+            started_at_unix_seconds: self.started_at,
+            targets: self.targets.clone(),
+            engine_label: engine_label.map(str::to_owned),
         });
     }
 
-    fn finish_cancelled(
-        self,
-        config: &PipelineConfig,
-        targets: Vec<String>,
-        started_at: u64,
-        yara_present: bool,
-    ) -> ScanReport {
+    fn finish_cancelled(self, config: &PipelineConfig, yara_present: bool) -> ScanReport {
         let yara = if yara_present {
             EngineOutcome::Partial
         } else {
@@ -375,8 +447,6 @@ impl ScanAccumulator {
             None,
             None,
             config.yara_generation.clone(),
-            targets,
-            started_at,
         )
     }
 
@@ -390,8 +460,6 @@ impl ScanAccumulator {
         signature_version: Option<u32>,
         signature_built_at_unix_seconds: Option<u64>,
         yara_generation: Option<String>,
-        targets: Vec<String>,
-        started_at: u64,
     ) -> ScanReport {
         let verdict = if self.detected_files > 0 {
             ScanVerdict::Detected
@@ -417,13 +485,16 @@ impl ScanAccumulator {
             signature_version,
             signature_built_at_unix_seconds,
             yara_generation,
-            targets,
+            targets: self.targets,
             scanned_files: self.scanned_files,
+            files_analyzed: self.files_analyzed,
             skipped_files: self.skipped_files,
             detected_files: self.detected_files,
+            quarantined_files: 0,
+            failed_quarantines: 0,
             error_files: self.error_files,
             cached_files: self.cached_files,
-            started_at_unix_seconds: started_at,
+            started_at_unix_seconds: self.started_at,
             ended_at_unix_seconds: now_unix_seconds(),
             findings: self.findings,
             issues: self.issues,
@@ -444,6 +515,7 @@ fn collect_candidate_paths(
     let mut out = Vec::new();
     let mut visited_dirs = HashSet::new();
     let defs_dir = config.data_dir.join("definitions");
+    let mut last_emit = Instant::now();
 
     for raw in targets {
         stack.push(PathBuf::from(raw));
@@ -451,7 +523,14 @@ fn collect_candidate_paths(
 
     while let Some(path) = stack.pop() {
         if wait_if_paused_or_cancelled(paused, cancelled, config.pause_poll_interval, || {
-            acc.emit(on_progress, ScanJobStatus::Paused, None, None);
+            acc.emit(
+                on_progress,
+                ScanJobStatus::Paused,
+                Some("Paused"),
+                None,
+                None,
+                None,
+            );
         }) {
             break;
         }
@@ -482,7 +561,23 @@ fn collect_candidate_paths(
         }
 
         if path.is_file() {
+            let current_display = path.to_string_lossy().into_owned();
             out.push(path);
+            acc.files_discovered = out.len() as u64;
+            if out.len() == 1
+                || out.len().is_multiple_of(25)
+                || last_emit.elapsed() >= Duration::from_millis(120)
+            {
+                last_emit = Instant::now();
+                acc.emit(
+                    on_progress,
+                    ScanJobStatus::Preparing,
+                    Some("Discovering files..."),
+                    Some(current_display),
+                    None,
+                    None,
+                );
+            }
         } else if path.is_dir() {
             let key = path.to_string_lossy().to_ascii_lowercase();
             if !visited_dirs.insert(key) {
@@ -505,6 +600,17 @@ fn collect_candidate_paths(
             }
         }
     }
+    acc.files_discovered = out.len() as u64;
+    if !out.is_empty() {
+        acc.emit(
+            on_progress,
+            ScanJobStatus::Preparing,
+            Some("Discovery complete"),
+            out.last().map(|p| p.to_string_lossy().into_owned()),
+            None,
+            None,
+        );
+    }
     out
 }
 
@@ -512,6 +618,8 @@ fn collect_candidate_paths(
 fn run_yara_phase(
     yara: Option<&YaraScanner>,
     queue: &[CandidateFile],
+    exclusions: &[ExclusionEntry],
+    sha_map: &mut HashMap<String, String>,
     acc: &mut ScanAccumulator,
     yara_detected_paths: &mut HashSet<String>,
     paused: &AtomicBool,
@@ -537,39 +645,110 @@ fn run_yara_phase(
         return EngineOutcome::Unavailable;
     };
 
-    let mut had_detection = false;
-    let mut had_error = false;
+    let mut state = YaraBatchState::default();
+    let mut last_emit = Instant::now();
 
-    for candidate in queue {
+    for (idx, candidate) in queue.iter().enumerate() {
         if wait_if_paused_or_cancelled(paused, cancelled, poll, || {
-            acc.emit(on_progress, ScanJobStatus::Paused, None, Some(total_files));
+            acc.emit(
+                on_progress,
+                ScanJobStatus::Paused,
+                Some("Paused"),
+                None,
+                Some(total_files),
+                Some("YARA-X"),
+            );
         }) {
-            return if had_detection {
+            return if state.had_detection {
                 EngineOutcome::Detected
             } else {
                 EngineOutcome::Partial
             };
         }
 
-        match fs::read(&candidate.path) {
-            Ok(bytes) => match scanner.scan_bytes(&bytes) {
+        scan_single_yara_candidate(
+            scanner,
+            candidate,
+            exclusions,
+            sha_map,
+            acc,
+            yara_detected_paths,
+            &mut state,
+        );
+
+        if total_files <= 100
+            || idx == 0
+            || idx.saturating_add(1) == queue.len()
+            || idx.is_multiple_of(8)
+            || last_emit.elapsed() >= Duration::from_millis(80)
+        {
+            last_emit = Instant::now();
+            acc.emit(
+                on_progress,
+                ScanJobStatus::Running,
+                Some("Scanning with YARA-X rules"),
+                Some(candidate.path_str.clone()),
+                Some(total_files),
+                Some("YARA-X"),
+            );
+        }
+    }
+
+    if state.had_detection {
+        EngineOutcome::Detected
+    } else if state.had_error {
+        EngineOutcome::Error
+    } else {
+        EngineOutcome::Clean
+    }
+}
+
+#[derive(Default)]
+struct YaraBatchState {
+    had_detection: bool,
+    had_error: bool,
+}
+
+fn scan_single_yara_candidate(
+    scanner: &YaraScanner,
+    candidate: &CandidateFile,
+    exclusions: &[ExclusionEntry],
+    sha_map: &mut HashMap<String, String>,
+    acc: &mut ScanAccumulator,
+    yara_detected_paths: &mut HashSet<String>,
+    state: &mut YaraBatchState,
+) {
+    match fs::read(&candidate.path) {
+        Ok(bytes) => {
+            let sha = candidate
+                .sha256
+                .clone()
+                .unwrap_or_else(|| sha256_bytes_hex(&bytes));
+            sha_map.insert(candidate.path_str.to_ascii_lowercase(), sha.clone());
+            if is_sha256_excluded(&sha, exclusions) {
+                acc.scanned_files += 1;
+                acc.skipped_files += 1;
+                return;
+            }
+            match scanner.scan_bytes(&bytes) {
                 Ok(rules) => {
                     acc.scanned_files += 1;
+                    acc.files_analyzed += 1;
                     if !rules.is_empty() {
-                        had_detection = true;
+                        state.had_detection = true;
                         yara_detected_paths.insert(candidate.path_str.to_ascii_lowercase());
                         for rule in rules {
                             acc.push_finding(ScanFinding {
                                 engine: ScanEngine::YaraX,
                                 path: candidate.path_str.clone(),
                                 signature: rule,
-                                sha256: Some(candidate.sha256.clone()),
+                                sha256: Some(sha.clone()),
                             });
                         }
                     }
                 }
                 Err(err) => {
-                    had_error = true;
+                    state.had_error = true;
                     acc.error_files += 1;
                     acc.push_issue(
                         ScanIssueKind::Error,
@@ -577,40 +756,29 @@ fn run_yara_phase(
                         &format!("YARA-X scan failed: {err}"),
                     );
                 }
-            },
-            Err(err) => {
-                had_error = true;
-                acc.error_files += 1;
-                acc.push_issue(
-                    ScanIssueKind::Error,
-                    Some(candidate.path_str.clone()),
-                    &format!("Read failed before YARA-X scan: {err}"),
-                );
             }
         }
-
-        acc.emit(
-            on_progress,
-            ScanJobStatus::Running,
-            Some(candidate.path_str.clone()),
-            Some(total_files),
-        );
-    }
-
-    if had_detection {
-        EngineOutcome::Detected
-    } else if had_error {
-        EngineOutcome::Error
-    } else {
-        EngineOutcome::Clean
+        Err(err) => {
+            state.had_error = true;
+            acc.error_files += 1;
+            acc.push_issue(
+                ScanIssueKind::Error,
+                Some(candidate.path_str.clone()),
+                &format!("Read failed before YARA-X scan: {err}"),
+            );
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_clamav_phase(
     clamav: Option<&ClamAvScanner>,
     queue: &[CandidateFile],
+    exclusions: &[ExclusionEntry],
+    sha_map: &mut HashMap<String, String>,
     config: &PipelineConfig,
     acc: &mut ScanAccumulator,
+    paused: &AtomicBool,
     cancelled: &AtomicBool,
     total_files: u64,
     on_progress: &mut impl FnMut(ScanProgress),
@@ -648,65 +816,164 @@ fn run_clamav_phase(
         return (EngineOutcome::Unavailable, None, None, None);
     }
 
-    let (list_path, sha_map) = match write_clamav_file_list(&config.data_dir, queue) {
-        Ok(pair) => pair,
+    acc.emit(
+        on_progress,
+        ScanJobStatus::Running,
+        Some("Loading ClamAV signature database & scanning..."),
+        queue.first().map(|c| c.path_str.clone()),
+        Some(total_files),
+        Some("ClamAV"),
+    );
+
+    let mut state = ClamAvBatchState::default();
+    for chunk in queue.chunks(500) {
+        if wait_if_paused_or_cancelled(paused, cancelled, config.pause_poll_interval, || {
+            acc.emit(
+                on_progress,
+                ScanJobStatus::Paused,
+                Some("Paused"),
+                None,
+                Some(total_files),
+                Some("ClamAV"),
+            );
+        }) {
+            let outcome = if state.had_detection {
+                EngineOutcome::Detected
+            } else {
+                EngineOutcome::Partial
+            };
+            return (
+                outcome,
+                state.engine_version,
+                state.signature_version,
+                state.built_at,
+            );
+        }
+        if !execute_clamav_chunk(
+            scanner,
+            chunk,
+            exclusions,
+            sha_map,
+            config,
+            acc,
+            cancelled,
+            total_files,
+            on_progress,
+            &mut state,
+        ) {
+            break;
+        }
+    }
+
+    let final_outcome = if state.had_detection {
+        EngineOutcome::Detected
+    } else if state.had_error {
+        EngineOutcome::Error
+    } else if !state.all_fresh {
+        EngineOutcome::Stale
+    } else {
+        EngineOutcome::Clean
+    };
+    (
+        final_outcome,
+        state.engine_version,
+        state.signature_version,
+        state.built_at,
+    )
+}
+
+struct ClamAvBatchState {
+    engine_version: Option<String>,
+    signature_version: Option<u32>,
+    built_at: Option<u64>,
+    had_detection: bool,
+    had_error: bool,
+    all_fresh: bool,
+    chunk_offset: u64,
+}
+
+impl Default for ClamAvBatchState {
+    fn default() -> Self {
+        Self {
+            engine_version: None,
+            signature_version: None,
+            built_at: None,
+            had_detection: false,
+            had_error: false,
+            all_fresh: true,
+            chunk_offset: 0,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_clamav_chunk(
+    scanner: &ClamAvScanner,
+    chunk: &[CandidateFile],
+    exclusions: &[ExclusionEntry],
+    sha_map: &mut HashMap<String, String>,
+    config: &PipelineConfig,
+    acc: &mut ScanAccumulator,
+    cancelled: &AtomicBool,
+    total_files: u64,
+    on_progress: &mut impl FnMut(ScanProgress),
+    state: &mut ClamAvBatchState,
+) -> bool {
+    let list_path = match write_clamav_file_list(&config.data_dir, chunk) {
+        Ok(path) => path,
         Err(reason) => {
             acc.error_files += 1;
             acc.push_issue(ScanIssueKind::Error, None, &reason);
-            return (EngineOutcome::Error, None, None, None);
+            state.had_error = true;
+            return false;
         }
     };
 
     let base_scanned = acc.cached_files;
+    let files_discovered = acc.files_discovered;
+    let files_analyzed_so_far = acc.files_analyzed;
+    let started_at = acc.started_at;
+    let targets = acc.targets.clone();
+    let chunk_offset = state.chunk_offset;
+
     let res = scanner.scan_file_list(&list_path, cancelled, |prog| {
+        let clam_checked = chunk_offset + prog.scanned_files;
+        let scanned_now = (base_scanned + clam_checked)
+            .max(acc.scanned_files)
+            .min(total_files);
         on_progress(ScanProgress {
             job_id: acc.job_id.clone(),
             status: ScanJobStatus::Running,
+            status_detail: Some("Scanning with ClamAV signatures".to_owned()),
             mode: acc.mode,
             current_path: prog.current_path,
-            scanned_files: base_scanned.max(prog.scanned_files),
+            scanned_files: scanned_now,
+            files_discovered,
+            files_analyzed: files_analyzed_so_far.max(clam_checked).min(total_files),
             skipped_files: acc.skipped_files + prog.skipped_files,
             detected_files: acc.detected_files.max(prog.detected_files),
+            quarantined_files: 0,
+            failed_quarantines: 0,
             error_files: acc.error_files + prog.error_files,
             cached_files: acc.cached_files,
             total_files: Some(total_files),
+            started_at_unix_seconds: started_at,
+            targets: targets.clone(),
+            engine_label: Some("ClamAV".to_owned()),
         });
     });
     let _ = fs::remove_file(&list_path);
 
     match res {
-        Ok(summary) => {
-            let built_at = summary
-                .database_built_at
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            acc.scanned_files = acc.scanned_files.max(base_scanned + summary.scanned_files);
-            acc.skipped_files += summary.skipped_files;
-            acc.error_files += summary.error_files;
-            for finding in summary.findings {
-                let sha = sha_map.get(&finding.path.to_ascii_lowercase()).cloned();
-                acc.push_finding(ScanFinding {
-                    engine: ScanEngine::ClamAv,
-                    path: finding.path,
-                    signature: finding.signature,
-                    sha256: sha,
-                });
-            }
-            for issue in summary.issues {
-                acc.push_issue(issue.kind, issue.path, &issue.reason);
-            }
-            let final_outcome = if summary.termination == ScanTermination::Completed {
-                summary.outcome
-            } else {
-                EngineOutcome::Partial
-            };
-            (
-                final_outcome,
-                Some(summary.engine_version),
-                Some(summary.database_version),
-                Some(built_at),
-            )
-        }
+        Ok(summary) => record_clamav_chunk_outcome(
+            summary,
+            exclusions,
+            sha_map,
+            acc,
+            state,
+            base_scanned,
+            total_files,
+        ),
         Err(err) => {
             acc.error_files += 1;
             acc.push_issue(
@@ -714,34 +981,101 @@ fn run_clamav_phase(
                 None,
                 &format!("ClamAV scan execution error: {err}"),
             );
-            (EngineOutcome::Error, None, None, None)
+            state.had_error = true;
+            false
         }
     }
 }
 
-fn write_clamav_file_list(
-    data_dir: &Path,
-    queue: &[CandidateFile],
-) -> Result<(PathBuf, HashMap<String, String>), String> {
+fn record_clamav_chunk_outcome(
+    summary: crate::clamav::ClamAvScanSummary,
+    exclusions: &[ExclusionEntry],
+    sha_map: &mut HashMap<String, String>,
+    acc: &mut ScanAccumulator,
+    state: &mut ClamAvBatchState,
+    base_scanned: u64,
+    total_files: u64,
+) -> bool {
+    let built_at = summary
+        .database_built_at
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    state.engine_version = Some(summary.engine_version);
+    state.signature_version = Some(summary.database_version);
+    state.built_at = Some(built_at);
+    state.chunk_offset += summary.scanned_files;
+    acc.scanned_files = acc
+        .scanned_files
+        .max((base_scanned + state.chunk_offset).min(total_files));
+    acc.files_analyzed = acc.files_analyzed.max(state.chunk_offset.min(total_files));
+    acc.skipped_files += summary.skipped_files;
+    acc.error_files += summary.error_files;
+    match summary.outcome {
+        EngineOutcome::Detected => state.had_detection = true,
+        EngineOutcome::Stale => state.all_fresh = false,
+        EngineOutcome::Error | EngineOutcome::Unavailable => state.had_error = true,
+        _ => {}
+    }
+    for finding in summary.findings {
+        let key = finding.path.to_ascii_lowercase();
+        let sha = sha_map.get(&key).cloned().or_else(|| {
+            let computed = sha256_file_hex(Path::new(&finding.path))
+                .ok()
+                .map(|(h, _)| h);
+            if let Some(ref h) = computed {
+                sha_map.insert(key, h.clone());
+            }
+            computed
+        });
+        if sha
+            .as_deref()
+            .is_some_and(|h| is_sha256_excluded(h, exclusions))
+        {
+            continue;
+        }
+        acc.push_finding(ScanFinding {
+            engine: ScanEngine::ClamAv,
+            path: finding.path,
+            signature: finding.signature,
+            sha256: sha,
+        });
+    }
+    for issue in summary.issues {
+        acc.push_issue(issue.kind, issue.path, &issue.reason);
+    }
+    summary.termination == ScanTermination::Completed
+}
+
+fn write_clamav_file_list(data_dir: &Path, queue: &[CandidateFile]) -> Result<PathBuf, String> {
     let list_dir = data_dir.join("tmp");
     fs::create_dir_all(&list_dir)
         .map_err(|err| format!("Unable to create temporary ClamAV list directory: {err}"))?;
     let list_path = list_dir.join(format!("clamav-list-{}.txt", Uuid::new_v4()));
-    let mut sha_map = HashMap::with_capacity(queue.len());
     let mut file = File::create(&list_path)
         .map_err(|err| format!("Unable to create ClamAV target list: {err}"))?;
     for item in queue {
-        sha_map.insert(item.path_str.to_ascii_lowercase(), item.sha256.clone());
         if writeln!(file, "{}", item.path_str).is_err() {
             let _ = fs::remove_file(&list_path);
             return Err("Failed writing ClamAV target list.".to_owned());
         }
     }
-    Ok((list_path, sha_map))
+    Ok(list_path)
 }
 
-fn cache_verified_clean_files(storage: &Storage, files: &[CandidateFile], generation_key: &str) {
+fn cache_verified_clean_files(
+    storage: &Storage,
+    files: &[CandidateFile],
+    sha_map: &HashMap<String, String>,
+    generation_key: &str,
+) {
     for item in files {
+        let Some(sha256) = item
+            .sha256
+            .clone()
+            .or_else(|| sha_map.get(&item.path_str.to_ascii_lowercase()).cloned())
+        else {
+            continue;
+        };
         let _ = storage.upsert_smart_cache(&SmartCacheRecord {
             file_identity: format!(
                 "{}:{}",
@@ -751,7 +1085,7 @@ fn cache_verified_clean_files(storage: &Storage, files: &[CandidateFile], genera
             file_index: item.identity.file_index,
             size_bytes: item.identity.size_bytes,
             modified_unix_seconds: item.identity.modified_unix_seconds,
-            sha256: item.sha256.clone(),
+            sha256,
             generation_key: generation_key.to_owned(),
             verdict: ScanVerdict::Clean,
         });

@@ -137,6 +137,7 @@ pub fn sha256_file_hex(path: &Path) -> io::Result<(String, u64)> {
 pub fn canonical_channel_tag(channel: UpdateChannel) -> &'static str {
     match channel {
         UpdateChannel::ClamAv => "clamAv",
+        UpdateChannel::ClamAvEngine => "clamAvEngine",
         UpdateChannel::YaraRules => "yaraRules",
         UpdateChannel::ThreatFeed => "threatFeed",
         UpdateChannel::VulnerabilityFeed => "vulnerabilityFeed",

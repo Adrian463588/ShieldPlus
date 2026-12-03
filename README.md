@@ -1,4 +1,4 @@
-> **Download (`v0.1.0-alpha.2` Pre-release):** [Windows x64 Installer (.exe)](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.2/ShieldPlus_0.1.0-alpha.2_x64-setup.exe) · [Portable Bundle (.zip)](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.2/ShieldPlus_0.1.0-alpha.2_x64-portable.zip) · [Release notes & SHA-256 checksums](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.2)
+> **Download (`v0.1.0-alpha.3` Pre-release):** [Windows x64 Installer (.exe)](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.3/ShieldPlus_0.1.0-alpha.3_x64-setup.exe) · [Portable Bundle (.zip)](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.3/ShieldPlus_0.1.0-alpha.3_x64-portable.zip) · [Release notes & SHA-256 checksums](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.3)
 >
 > **Unsigned pre-release notice:** Alpha installers and portable binaries are unsigned builds pending EV Authenticode code signing (`E14-F05`). Keep Microsoft Defender and Windows security features enabled.
 
@@ -6,23 +6,23 @@
 
 [![Foundation CI](https://github.com/Adrian463588/ShieldPlus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Adrian463588/ShieldPlus/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.1.0--alpha.2-blue.svg)](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.2)
+[![Release](https://img.shields.io/badge/release-v0.1.0--alpha.3-blue.svg)](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.3)
 
 ShieldPlus is a local-first, open-source Windows 11 x64 security suite built with Rust, Tauri v2, React, and TypeScript. It preserves Microsoft Defender, UAC, Secure Boot, Memory Integrity, and Windows Firewall without requiring accounts, VPN interception, or mandatory cloud telemetry.
 
 ## Download and run
 
-- **NSIS Windows x64 Installer (`ShieldPlus_0.1.0-alpha.2_x64-setup.exe`)**: Installs `shieldplus-desktop.exe`, the `shieldplus-service.exe` local backend, YARA rules (`resources/rules`), local threat/CVE feeds (`resources/feeds`), and the Manifest V3 browser extension (`extensions/shieldplus-browser`) per user under `%LOCALAPPDATA%\ShieldPlus`.
-- **Portable Ready-to-Use Bundle (`ShieldPlus_0.1.0-alpha.2_x64-portable.zip`)**: Extract anywhere and launch `shieldplus-desktop.exe`. The bundled `shieldplus-service.exe`, `resources/`, and `extensions/shieldplus-browser/` are auto-discovered beside the executable without installation.
+- **NSIS Windows x64 Installer (`ShieldPlus_0.1.0-alpha.3_x64-setup.exe`)**: Installs `shieldplus-desktop.exe`, the `shieldplus-service.exe` local backend, YARA rules (`resources/rules`), local threat/CVE feeds (`resources/feeds`), and the Manifest V3 browser extension (`extensions/shieldplus-browser`) per user under `%LOCALAPPDATA%\ShieldPlus`.
+- **Portable Ready-to-Use Bundle (`ShieldPlus_0.1.0-alpha.3_x64-portable.zip`)**: Extract anywhere and launch `shieldplus-desktop.exe`. The bundled `shieldplus-service.exe`, `resources/`, and `extensions/shieldplus-browser/` are auto-discovered beside the executable without installation.
 
 Optional external integrations managed by the user:
-- **ClamAV / FreshClam**: Configure `SHIELDPLUS_CLAMAV_EXECUTABLE` / `SHIELDPLUS_CLAMAV_DATABASE` (or paths in Settings) for local signature scanning and updates. Built-in YARA-X scanning works offline out of the box.
+- **ClamAV / FreshClam**: Auto-discovered from bundled `engines\clamav`, standard `Program Files\ClamAV` paths, `PATH`, or `freshclam.conf` `DatabaseDirectory` (debug overrides `SHIELDPLUS_CLAMAV_EXECUTABLE` / `SHIELDPLUS_CLAMAV_DATABASE` also supported in dev builds). Built-in YARA-X scanning works offline out of the box.
 - **Local AI Assistant (Ollama)**: Automatically detects a local Ollama runtime on `127.0.0.1:11434` (`GET /api/tags`) and routes English / Bahasa Indonesia prompts through confirmation-gated Rust actions. Cloud chat endpoints remain opt-in and chat-only.
 
-## Project status (Sprint 0–12)
+## Project status (Sprint 0–13)
 
-Implemented and verified locally + in CI (`main`, see [Revision 14 acceptance](revisions/Revision_14/ACCEPTANCE.md) and [User Guide](docs/USER_GUIDE.md)):
-- **Core Antivirus & Persistence**: `shieldplus-service` over caller-authorized Named Pipes (`--local-session` and Windows SCM), SQLite WAL persistence, Quick/Full/Custom/Smart scans (YARA-X + optional ClamAV), pause/resume/cancel, vault quarantine/restore/delete, exclusions, and FreshClam/offline signed ZIP updates.
+Implemented and verified locally + in CI (`main`, see [Revision 15 acceptance](revisions/Revision_15/ACCEPTANCE.md), [Revision 14 acceptance](revisions/Revision_14/ACCEPTANCE.md), and [User Guide](docs/USER_GUIDE.md)):
+- **Core Antivirus, Concurrent Multi-Scan & Update Center**: `shieldplus-service` over caller-authorized Named Pipes (`--local-session` and Windows SCM), SQLite WAL v4 persistence, Quick/Full/Custom/Smart scans (YARA-X + ClamAV), streaming `Preparing`/`Running` progress + ETA, up to 3 bounded concurrent scan jobs with independent pause/resume/cancel, native Windows drive/file/folder pickers, accurate post-quarantine `ScanReport` totals, persisted scan history, 5-channel Update Center (GitHub Release OS TLS checks + FreshClam + SHA-256 verified app installer + signed `.zip` offline bundles), and actionable system cleanup (`Analyze` -> category selection -> `<dialog>` confirmation -> verified removal).
 - **Continuous & Host Protection**: User-space `ReadDirectoryChangesW` folder watcher, removable USB drive detection/scanning, behavior burst alerts, host integrity SHA-256 + Authenticode baselines, alert-only canary folders, bounded PE/WinTrust inspection, and correlated event triage.
 - **Firewall, Privacy & Utilities**: Scoped Windows Firewall profile/rules (`Reset ShieldPlus rules` preserves OS/third-party rules), DNS domain sinkhole, Manifest V3 browser extension, camera/mic & CVE advisory audits, identity-bound temporary cleanup (`CleanupFileIdentity` / handle verification), Recycle Bin cleanup, storage/hidden-item analysis, hardware/DXGI telemetry, startup toggles, and file shredder.
 

@@ -91,6 +91,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)]
 fn main() -> tauri::Result<()> {
     let initial_target = parse_cli_scan_target();
 
@@ -115,10 +116,15 @@ fn main() -> tauri::Result<()> {
             backend::take_pending_scan_target,
             backend::get_last_scan,
             backend::get_active_scan,
+            backend::get_active_scans,
+            backend::list_scan_drives,
+            backend::pick_scan_targets,
+            backend::pick_offline_bundle,
             backend::get_scan_history,
             backend::get_scan_report,
             backend::export_scan_report,
             backend::start_scan,
+            backend::start_scan_job,
             backend::start_quick_scan,
             backend::pause_scan,
             backend::resume_scan,
@@ -131,7 +137,10 @@ fn main() -> tauri::Result<()> {
             backend::add_exclusion,
             backend::remove_exclusion,
             backend::get_update_status,
+            backend::check_updates,
+            backend::run_all_updates,
             backend::run_freshclam_update,
+            backend::install_app_update,
             backend::import_offline_bundle,
             backend::rollback_engine_generation,
             backend::get_protection_overview,

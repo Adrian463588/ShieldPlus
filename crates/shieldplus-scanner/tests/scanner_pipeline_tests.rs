@@ -369,3 +369,141 @@ fn pipeline_reports_unknown_without_clamav_and_detects_yara_honestly() {
     );
     assert_eq!(exc_report.detected_files, 0);
 }
+
+#[test]
+fn sprint13_streaming_pipeline_emits_preparing_and_running_progress_without_stall() {
+    use shieldplus_contracts::scan::ScanProgress;
+
+    let dir = TempDir::new().expect("tempdir");
+    let store = Storage::open_in_memory().expect("store");
+    let rules_dir = dir.path().join("rules");
+    fs::create_dir_all(&rules_dir).expect("mkdir");
+    let rule_path = rules_dir.join("test.yar");
+    fs::write(
+        &rule_path,
+        r#"rule Test_Marker { strings: $a = "SHIELDPLUS-SAFE-VERIFICATION-MARKER" condition: $a }"#,
+    )
+    .expect("write rule");
+    let yara = shieldplus_scanner::YaraScanner::compile_files(&[rule_path]).expect("compile yara");
+
+    let target_dir = dir.path().join("stream-target");
+    fs::create_dir_all(&target_dir).expect("mkdir");
+    for i in 0..32 {
+        fs::write(
+            target_dir.join(format!("sample_{i:02}.txt")),
+            format!("benign sample payload number {i}"),
+        )
+        .expect("write sample");
+    }
+
+    let config = PipelineConfig {
+        data_dir: dir.path().join("data"),
+        vault_dir: dir.path().join("vault"),
+        generation_key: "yara=1;clamav=none".to_owned(),
+        yara_generation: Some("1".to_owned()),
+        pause_poll_interval: Duration::from_millis(10),
+    };
+    let paused = AtomicBool::new(false);
+    let cancelled = AtomicBool::new(false);
+    let mut events: Vec<ScanProgress> = Vec::new();
+
+    let report = run_scan_pipeline(
+        "job-stream",
+        &ScanRequest {
+            mode: ScanMode::Custom,
+            targets: vec![target_dir.to_string_lossy().into_owned()],
+            use_smart_cache: false,
+        },
+        &config,
+        &store,
+        Some(&yara),
+        None,
+        &paused,
+        &cancelled,
+        |progress| events.push(progress),
+    );
+
+    assert_eq!(report.scanned_files, 32);
+    assert_eq!(report.files_analyzed, 32);
+    assert!(
+        events
+            .iter()
+            .any(|p| p.status == ScanJobStatus::Preparing && p.files_discovered > 0),
+        "expected Preparing progress events during file discovery, got: {events:?}"
+    );
+    assert!(
+        events.iter().any(|p| p.status == ScanJobStatus::Running
+            && p.scanned_files > 0
+            && p.total_files == Some(32)),
+        "expected intermediate Running progress events with scanned_files > 0, got: {events:?}"
+    );
+}
+
+#[test]
+fn sprint13_update_center_tracks_all_five_channels_and_compares_semver() {
+    use shieldplus_contracts::scan::ChannelCheckState;
+    use shieldplus_scanner::{
+        clamav::parse_database_directory_from_conf,
+        updater::{compare_versions, parse_github_release_summary},
+    };
+
+    assert!(compare_versions("0.1.0-alpha.2", "0.1.0-alpha.3").is_lt());
+    assert!(compare_versions("0.1.0-alpha.3", "0.1.0-alpha.3").is_eq());
+    assert!(compare_versions("0.1.0", "0.1.0-alpha.3").is_gt());
+
+    let parsed = parse_github_release_summary(
+        r#"{
+            "tag_name": "v0.1.0-alpha.3",
+            "body": "Sprint 13 release",
+            "assets": [
+                {
+                    "name": "ShieldPlus_0.1.0-alpha.3_x64-setup.exe",
+                    "browser_download_url": "https://github.com/hadi-projects/ShieldPlus/releases/download/v0.1.0-alpha.3/ShieldPlus_0.1.0-alpha.3_x64-setup.exe",
+                    "size": 12345678
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/hadi-projects/ShieldPlus/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt",
+                    "size": 512
+                }
+            ]
+        }"#,
+        "ShieldPlus_",
+        ".exe",
+    )
+    .expect("parse release JSON");
+    assert_eq!(parsed.version, "0.1.0-alpha.3");
+    assert_eq!(
+        parsed
+            .checksums_url
+            .as_deref()
+            .map(|u| u.contains("SHA256SUMS")),
+        Some(true)
+    );
+
+    let conf_sample =
+        "# comment\nDatabaseDirectory \"D:\\Antivirus\\database\"\nUpdateLogFile freshclam.log\n";
+    let dir_parsed = parse_database_directory_from_conf(conf_sample);
+    assert_eq!(
+        dir_parsed.as_deref(),
+        Some(std::path::Path::new(r"D:\Antivirus\database"))
+    );
+
+    let dir = TempDir::new().expect("tempdir");
+    let store = Storage::open_in_memory().expect("store");
+    let updater = UpdateManager::new(dir.path()).expect("updater");
+    let overview = updater.overview(&store, None).expect("overview succeeds");
+    assert!(
+        overview
+            .channels
+            .iter()
+            .any(|c| c.channel == UpdateChannel::Application)
+    );
+    assert!(
+        overview
+            .channels
+            .iter()
+            .any(|c| c.channel == UpdateChannel::ClamAvEngine)
+    );
+    assert_eq!(overview.overall_state, ChannelCheckState::NeverChecked);
+}

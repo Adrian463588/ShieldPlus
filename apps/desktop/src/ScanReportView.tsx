@@ -19,10 +19,18 @@ export function scanStatusLabel(status: ScanJobStatus): string {
       return 'Failed';
     case 'paused':
       return 'Paused';
+    case 'pausing':
+      return 'Pausing';
+    case 'resuming':
+      return 'Resuming';
+    case 'cancelling':
+      return 'Cancelling';
+    case 'preparing':
+      return 'Preparing';
     case 'queued':
       return 'Queued';
     case 'running':
-      return 'Running';
+      return 'Scanning';
   }
 }
 
@@ -58,9 +66,9 @@ export function ScanReportView({
             {heading ?? 'Scan summary'}
           </h2>
           <p className="muted-note">
-            {report.scannedFiles} checked · {report.cachedFiles ?? 0} cached ·{' '}
-            {report.skippedFiles} skipped · {report.detectedFiles} detected · {report.errorFiles}{' '}
-            errors
+            {report.scannedFiles.toLocaleString()} checked · {(report.cachedFiles ?? 0).toLocaleString()} cached ·{' '}
+            {report.skippedFiles.toLocaleString()} skipped · {report.detectedFiles.toLocaleString()} threats ·{' '}
+            {(report.quarantinedFiles ?? 0).toLocaleString()} quarantined · {report.errorFiles.toLocaleString()} errors
           </p>
         </div>
         <div className="row-actions">
@@ -82,9 +90,9 @@ export function ScanReportView({
       <div className="kv-list" style={{ marginBottom: 12 }}>
         <div className="kv-key">Finished</div>
         <div className="kv-val">{formatUnixTime(report.endedAtUnixSeconds)}</div>
-        <div className="kv-key">Signature coverage</div>
+        <div className="kv-key">Engines</div>
         <div className="kv-val">
-          Engine A: {engineStateLabel(report.clamav)} · Engine B: {engineStateLabel(report.yaraX)}
+          ClamAV: {engineStateLabel(report.clamav)} · YARA-X: {engineStateLabel(report.yaraX)}
         </div>
         <div className="kv-key">Locations scanned</div>
         <div className="kv-val">

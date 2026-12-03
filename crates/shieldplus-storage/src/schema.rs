@@ -1,6 +1,6 @@
 use rusqlite::Transaction;
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 3;
+pub const CURRENT_SCHEMA_VERSION: i64 = 4;
 
 /// Applies schema migrations inside an active `IMMEDIATE` SQLite transaction.
 pub(crate) fn apply_migrations(tx: &Transaction<'_>, current: i64) -> rusqlite::Result<()> {
@@ -12,6 +12,9 @@ pub(crate) fn apply_migrations(tx: &Transaction<'_>, current: i64) -> rusqlite::
     }
     if current < 3 {
         migrate_v3(tx)?;
+    }
+    if current < 4 {
+        migrate_v4(tx)?;
     }
     Ok(())
 }
@@ -280,5 +283,30 @@ fn migrate_v3(tx: &Transaction<'_>) -> rusqlite::Result<()> {
             CREATE INDEX IF NOT EXISTS idx_correlated_last_seen ON correlated_threat(last_seen_unix DESC);
 
             PRAGMA user_version = 3;",
-    )
+    )?;
+    Ok(())
+}
+
+fn migrate_v4(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS update_channel_state (
+            channel TEXT PRIMARY KEY NOT NULL,
+            display_name TEXT NOT NULL,
+            installed_version TEXT,
+            latest_version TEXT,
+            last_checked INTEGER,
+            last_installed INTEGER,
+            state TEXT NOT NULL,
+            source TEXT NOT NULL,
+            verification_status TEXT NOT NULL,
+            available_size_bytes INTEGER,
+            release_notes TEXT,
+            download_url TEXT,
+            expected_sha256 TEXT,
+            error_message TEXT,
+            rollback_available INTEGER NOT NULL DEFAULT 0
+        );
+        PRAGMA user_version = 4;",
+    )?;
+    Ok(())
 }

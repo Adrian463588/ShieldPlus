@@ -299,9 +299,14 @@ fn execute_cleanup(
         });
     }
 
+    let started = std::time::Instant::now();
+    let mut analyzed_files = 0_u64;
+    let mut eligible_files = 0_u64;
     let mut deleted_files = 0_u64;
     let mut freed_bytes = 0_u64;
     let mut skipped_files = 0_u64;
+    let mut locked_files = 0_u64;
+    let mut failed_files = 0_u64;
     let mut errors = Vec::new();
 
     for cid in candidate_ids.iter().collect::<HashSet<_>>() {
@@ -309,10 +314,12 @@ fn execute_cleanup(
             continue;
         };
         for (file, identity) in files {
+            analyzed_files += 1;
             if within_cleanup_tree(file, &ctx.config.data_dir) {
                 skipped_files += 1;
                 continue;
             }
+            eligible_files += 1;
             match remove_reviewed_file(file, identity) {
                 Ok(size) => {
                     deleted_files += 1;
@@ -320,14 +327,25 @@ fn execute_cleanup(
                 }
                 Err(err) => {
                     skipped_files += 1;
+                    let msg = err.to_string();
+                    let lower = msg.to_ascii_lowercase();
+                    if lower.contains("lock")
+                        || lower.contains("in use")
+                        || lower.contains("sharing")
+                    {
+                        locked_files += 1;
+                    } else if !lower.contains("changed") && !lower.contains("modified") {
+                        failed_files += 1;
+                    }
                     if errors.len() < 10 {
-                        errors.push(err.to_string());
+                        errors.push(msg);
                     }
                 }
             }
         }
     }
 
+    let duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let _ = ctx.storage.record_maintenance_job(
         "cleanup",
         &format!("Removed {deleted_files} temporary file(s), freed {freed_bytes} bytes."),
@@ -336,8 +354,8 @@ fn execute_cleanup(
     ctx.log_event(
         "utilities",
         "info",
-        "Temporary cleanup finished",
-        &format!("Removed {deleted_files} file(s), freed {freed_bytes} bytes."),
+        "Cleanup completed",
+        &format!("Removed {deleted_files} file(s), freed {freed_bytes} bytes in {duration_ms}ms."),
     );
 
     Ok(ServiceReply::CleanupOutcome(CleanupOutcome {
@@ -345,6 +363,12 @@ fn execute_cleanup(
         deleted_files,
         freed_bytes,
         skipped_files,
+        analyzed_files,
+        eligible_files,
+        locked_files,
+        failed_files,
+        duration_ms,
+        recycle_bin_freed_bytes: 0,
         errors,
     }))
 }

@@ -65,6 +65,18 @@ pub struct CleanupOutcome {
     pub deleted_files: u64,
     pub freed_bytes: u64,
     pub skipped_files: u64,
+    #[serde(default)]
+    pub analyzed_files: u64,
+    #[serde(default)]
+    pub eligible_files: u64,
+    #[serde(default)]
+    pub locked_files: u64,
+    #[serde(default)]
+    pub failed_files: u64,
+    #[serde(default)]
+    pub duration_ms: u64,
+    #[serde(default)]
+    pub recycle_bin_freed_bytes: u64,
     pub errors: Vec<String>,
 }
 

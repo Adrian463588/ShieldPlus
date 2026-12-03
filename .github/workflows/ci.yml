@@ -135,9 +135,9 @@ jobs:
           & ./scripts/build-release.ps1 -SourceDirectory $baseline -EvidenceDirectory (Join-Path $evidence 'baseline')
           $baselineHash = Get-NsisDesktopHash (Join-Path $baseTarget 'release/shieldplus-desktop.exe')
           $env:CARGO_TARGET_DIR = $candTarget
-          & ./scripts/build-release.ps1 -EvidenceDirectory (Join-Path $evidence 'candidate') -ProductVersion '0.1.0-alpha.2'
+          & ./scripts/build-release.ps1 -EvidenceDirectory (Join-Path $evidence 'candidate') -ProductVersion '0.1.0-alpha.3'
           $candidateHash = Get-NsisDesktopHash (Join-Path $candTarget 'release/shieldplus-desktop.exe')
-          node ./scripts/generate-sbom.mjs (Join-Path $evidence 'candidate') '0.1.0-alpha.2'
+          node ./scripts/generate-sbom.mjs (Join-Path $evidence 'candidate') '0.1.0-alpha.3'
           if ($LASTEXITCODE -ne 0) { throw 'Candidate SBOM generation failed.' }
           "SHIELDPLUS_BASELINE_DESKTOP_HASH=$baselineHash" >> $env:GITHUB_ENV
           "SHIELDPLUS_CANDIDATE_DESKTOP_HASH=$candidateHash" >> $env:GITHUB_ENV
@@ -147,6 +147,6 @@ jobs:
         shell: pwsh
         run: |
           $baseNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-baseline/release/bundle/nsis/ShieldPlus_0.1.0-alpha.1_x64-setup.exe'
-          $candNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-candidate/release/bundle/nsis/ShieldPlus_0.1.0-alpha.2_x64-setup.exe'
+          $candNsis = Join-Path $env:RUNNER_TEMP 'shieldplus-product-candidate/release/bundle/nsis/ShieldPlus_0.1.0-alpha.3_x64-setup.exe'
           & ./scripts/test-product-installer.ps1 -BaselineInstaller $baseNsis -CandidateInstaller $candNsis -BaselineDesktopHash $env:SHIELDPLUS_BASELINE_DESKTOP_HASH -CandidateDesktopHash $env:SHIELDPLUS_CANDIDATE_DESKTOP_HASH
 

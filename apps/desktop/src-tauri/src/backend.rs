@@ -1,4 +1,6 @@
 use std::{
+    path::Path,
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -7,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use serde::Serialize;
 use shieldplus_contracts::{
     ai::{
         AssistantActionExecuteRequest, AssistantActionResult, AssistantChatRequest,
@@ -24,8 +27,8 @@ use shieldplus_contracts::{
     protection::{BehavioralAlert, ProtectionOverview, ResourceProfile, ScanSchedule, UsbPolicy},
     scan::{
         ApiError, ApiErrorCode, ExclusionEntry, ExclusionKind, QuarantineItem,
-        RestoreConflictPolicy, RuntimeStatus, ScanHistoryPage, ScanMode, ScanProgress, ScanReport,
-        ScanRequest, UpdateChannel, UpdateStatusOverview,
+        RestoreConflictPolicy, RuntimeStatus, ScanDriveInfo, ScanHistoryPage, ScanMode,
+        ScanProgress, ScanReport, ScanRequest, UpdateChannel, UpdateStatusOverview,
     },
     security_intel::{AdvancedSecurityOverview, IntegrityBaselineEntry, StaticPeInspection},
     utilities::{
@@ -34,7 +37,8 @@ use shieldplus_contracts::{
         StorageAnalysis, WindowsUpdateReport,
     },
 };
-use tauri::{State, ipc::Channel};
+use shieldplus_windows::fs::{is_reparse_point, pick_native_targets};
+use tauri::{AppHandle, Emitter, State, ipc::Channel};
 use uuid::Uuid;
 
 use crate::{
@@ -162,6 +166,55 @@ pub async fn get_active_scan() -> Result<Option<ScanProgress>, ApiError> {
 }
 
 #[tauri::command]
+pub async fn get_active_scans() -> Result<Vec<ScanProgress>, ApiError> {
+    rpc(
+        ServiceOperation::GetActiveScans,
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::ActiveScans(list) => Some(list),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn list_scan_drives() -> Result<Vec<ScanDriveInfo>, ApiError> {
+    rpc(
+        ServiceOperation::ListScanDrives,
+        STANDARD_TIMEOUT,
+        |r| match r {
+            ServiceReply::ScanDrives(drives) => Some(drives),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn pick_scan_targets(target_kind: String) -> Result<Vec<String>, ApiError> {
+    let pick_folders = target_kind.eq_ignore_ascii_case("folder");
+    tauri::async_runtime::spawn_blocking(move || pick_native_targets(pick_folders, true, false))
+        .await
+        .map_err(|_| api_err(ApiErrorCode::Internal, "Dialog task failed."))?
+        .map_err(|e| api_err(ApiErrorCode::Internal, &format!("File picker failed: {e}")))
+}
+
+#[tauri::command]
+pub async fn pick_offline_bundle() -> Result<Option<String>, ApiError> {
+    tauri::async_runtime::spawn_blocking(|| pick_native_targets(false, false, true))
+        .await
+        .map_err(|_| api_err(ApiErrorCode::Internal, "Dialog task failed."))?
+        .map(|list| list.into_iter().next())
+        .map_err(|e| {
+            api_err(
+                ApiErrorCode::Internal,
+                &format!("Archive picker failed: {e}"),
+            )
+        })
+}
+
+#[tauri::command]
 pub async fn get_scan_history(page: u32) -> Result<ScanHistoryPage, ApiError> {
     rpc(
         ServiceOperation::GetScanHistory { page },
@@ -204,6 +257,59 @@ pub async fn export_scan_report(job_id: String, redact_paths: bool) -> Result<St
 }
 
 #[tauri::command]
+pub async fn start_scan_job(
+    app: AppHandle,
+    request: ScanRequest,
+    on_progress: Channel<ScanProgress>,
+) -> Result<ScanProgress, ApiError> {
+    let initial = tauri::async_runtime::spawn_blocking(move || {
+        match call_service(&ServiceOperation::StartScan { request }, STANDARD_TIMEOUT)? {
+            ServiceReply::MaybeScanProgress(Some(p)) => Ok(p),
+            _ => Err(api_err(
+                ApiErrorCode::Internal,
+                "Unexpected StartScan reply.",
+            )),
+        }
+    })
+    .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "Scan dispatch failed."))??;
+
+    let job_id = initial.job_id.clone();
+    let _ = on_progress.send(initial.clone());
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last_sig = String::new();
+        loop {
+            thread::sleep(Duration::from_millis(160));
+            match call_service(&ServiceOperation::GetActiveScans, STANDARD_TIMEOUT) {
+                Ok(ServiceReply::ActiveScans(list)) => {
+                    if let Some(progress) = list.into_iter().find(|p| p.job_id == job_id) {
+                        let sig = format!(
+                            "{:?}|{}|{}|{}|{:?}|{}",
+                            progress.status,
+                            progress.scanned_files,
+                            progress.files_discovered,
+                            progress.detected_files,
+                            progress.current_path,
+                            progress.status_detail.as_deref().unwrap_or("")
+                        );
+                        if sig != last_sig {
+                            last_sig = sig;
+                            let _ = on_progress.send(progress);
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        let _ = app.emit("shieldplus://scan-finished", &job_id);
+    });
+
+    Ok(initial)
+}
+
+#[tauri::command]
 pub async fn start_scan(
     request: ScanRequest,
     on_progress: Channel<ScanProgress>,
@@ -242,11 +348,13 @@ async fn run_streaming_scan(
 
         loop {
             thread::sleep(Duration::from_millis(160));
-            match call_service(&ServiceOperation::GetActiveScan, STANDARD_TIMEOUT) {
-                Ok(ServiceReply::MaybeScanProgress(Some(progress)))
-                    if progress.job_id == job_id =>
-                {
-                    let _ = on_progress.send(progress);
+            match call_service(&ServiceOperation::GetActiveScans, STANDARD_TIMEOUT) {
+                Ok(ServiceReply::ActiveScans(list)) => {
+                    if let Some(progress) = list.into_iter().find(|p| p.job_id == job_id) {
+                        let _ = on_progress.send(progress);
+                    } else {
+                        break;
+                    }
                 }
                 Err(err) => return Err(err),
                 Ok(_) => break,
@@ -410,6 +518,35 @@ pub async fn remove_exclusion(
     .await
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateLaunchInfo {
+    pub installer_path: String,
+    pub version: String,
+    pub sha256: String,
+    pub note: String,
+    pub launched: bool,
+}
+
+#[must_use]
+pub fn is_safe_staged_installer_path(path: &Path) -> bool {
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    {
+        return false;
+    }
+    let normalized = path.to_string_lossy().to_ascii_lowercase();
+    normalized.contains(r"\shieldplus\downloads\")
+}
+
 #[tauri::command]
 pub async fn get_update_status() -> Result<UpdateStatusOverview, ApiError> {
     rpc(
@@ -421,6 +558,79 @@ pub async fn get_update_status() -> Result<UpdateStatusOverview, ApiError> {
         },
     )
     .await
+}
+
+#[tauri::command]
+pub async fn check_updates() -> Result<UpdateStatusOverview, ApiError> {
+    rpc(ServiceOperation::CheckUpdates, LONG_TIMEOUT, |r| match r {
+        ServiceReply::UpdateStatus(ov) => Some(ov),
+        _ => None,
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn run_all_updates() -> Result<UpdateStatusOverview, ApiError> {
+    rpc(
+        ServiceOperation::RunAllUpdates,
+        Duration::from_secs(195),
+        |r| match r {
+            ServiceReply::UpdateStatus(ov) => Some(ov),
+            _ => None,
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn install_app_update(
+    version: String,
+    confirmed: bool,
+) -> Result<AppUpdateLaunchInfo, ApiError> {
+    let reply = tauri::async_runtime::spawn_blocking(move || {
+        call_service(
+            &ServiceOperation::InstallAppUpdate { version, confirmed },
+            Duration::from_secs(130),
+        )
+    })
+    .await
+    .map_err(|_| api_err(ApiErrorCode::Internal, "App update task failed."))??;
+
+    let ServiceReply::AppUpdateLaunch {
+        installer_path,
+        version,
+        sha256,
+        note,
+    } = reply
+    else {
+        return Err(api_err(
+            ApiErrorCode::Internal,
+            "Unexpected reply when preparing application update.",
+        ));
+    };
+
+    let path = Path::new(&installer_path);
+    if !is_safe_staged_installer_path(path) || !path.is_file() || is_reparse_point(path) {
+        return Err(api_err(
+            ApiErrorCode::InvalidInput,
+            "Verified installer path failed desktop safety checks before launch.",
+        ));
+    }
+
+    Command::new(path).spawn().map_err(|e| {
+        api_err(
+            ApiErrorCode::Internal,
+            &format!("Verified installer downloaded to {installer_path} but launch failed: {e}"),
+        )
+    })?;
+
+    Ok(AppUpdateLaunchInfo {
+        installer_path,
+        version,
+        sha256,
+        note,
+        launched: true,
+    })
 }
 
 #[tauri::command]
@@ -1384,4 +1594,26 @@ pub async fn assistant_execute_action(
     tauri::async_runtime::spawn_blocking(move || execute_assistant_action(&request, cloud_active))
         .await
         .map_err(|_| api_err(ApiErrorCode::Internal, "Assistant action executor failed."))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_safe_staged_installer_path;
+    use std::path::Path;
+
+    #[test]
+    fn validates_staged_installer_paths_strictly() {
+        assert!(is_safe_staged_installer_path(Path::new(
+            r"C:\ProgramData\ShieldPlus\downloads\ShieldPlus_0.1.0-alpha.3_x64-setup.exe"
+        )));
+        assert!(!is_safe_staged_installer_path(Path::new(
+            r"C:\ProgramData\ShieldPlus\downloads\..\evil.exe"
+        )));
+        assert!(!is_safe_staged_installer_path(Path::new(
+            r"C:\Temp\ShieldPlus_0.1.0-alpha.3_x64-setup.exe"
+        )));
+        assert!(!is_safe_staged_installer_path(Path::new(
+            r"C:\ProgramData\ShieldPlus\downloads\script.ps1"
+        )));
+    }
 }

@@ -30,6 +30,8 @@ pub fn dispatch_operation(
         ServiceOperation::GetRuntimeStatus
         | ServiceOperation::GetLastScan
         | ServiceOperation::GetActiveScan
+        | ServiceOperation::GetActiveScans
+        | ServiceOperation::ListScanDrives
         | ServiceOperation::GetScanHistory { .. }
         | ServiceOperation::GetScanReport { .. }
         | ServiceOperation::ExportScanReport { .. }
@@ -45,7 +47,10 @@ pub fn dispatch_operation(
         | ServiceOperation::AddExclusion { .. }
         | ServiceOperation::RemoveExclusion { .. }
         | ServiceOperation::GetUpdateStatus
+        | ServiceOperation::CheckUpdates
+        | ServiceOperation::RunAllUpdates
         | ServiceOperation::RunFreshClamUpdate
+        | ServiceOperation::InstallAppUpdate { .. }
         | ServiceOperation::ImportOfflineBundle { .. }
         | ServiceOperation::RollbackEngineGeneration { .. }
         | ServiceOperation::GetDiagnostics => scan_ops::handle(ctx, caller, op),

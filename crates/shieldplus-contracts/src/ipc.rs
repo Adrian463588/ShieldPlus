@@ -11,8 +11,8 @@ use crate::{
     },
     scan::{
         ApiError, ApiErrorCode, ExclusionEntry, ExclusionKind, QuarantineItem,
-        RestoreConflictPolicy, RuntimeStatus, ScanHistoryPage, ScanProgress, ScanReport,
-        ScanRequest, UpdateChannel, UpdateStatusOverview,
+        RestoreConflictPolicy, RuntimeStatus, ScanDriveInfo, ScanHistoryPage, ScanProgress,
+        ScanReport, ScanRequest, UpdateChannel, UpdateStatusOverview,
     },
     security_intel::{AdvancedSecurityOverview, IntegrityBaselineEntry, StaticPeInspection},
     utilities::{
@@ -47,6 +47,8 @@ pub enum ServiceOperation {
     GetRuntimeStatus,
     GetLastScan,
     GetActiveScan,
+    GetActiveScans,
+    ListScanDrives,
     GetScanHistory {
         page: u32,
     },
@@ -94,7 +96,13 @@ pub enum ServiceOperation {
         expected_revision: u64,
     },
     GetUpdateStatus,
+    CheckUpdates,
+    RunAllUpdates,
     RunFreshClamUpdate,
+    InstallAppUpdate {
+        version: String,
+        confirmed: bool,
+    },
     ImportOfflineBundle {
         bundle_path: String,
     },
@@ -228,6 +236,8 @@ pub enum ServiceReply {
     MaybeScanReport(Option<Box<ScanReport>>),
     ScanReport(Box<ScanReport>),
     MaybeScanProgress(Option<ScanProgress>),
+    ActiveScans(Vec<ScanProgress>),
+    ScanDrives(Vec<ScanDriveInfo>),
     ScanHistoryPage(ScanHistoryPage),
     ExportedText(String),
     Ack,
@@ -235,6 +245,12 @@ pub enum ServiceReply {
     QuarantineItem(QuarantineItem),
     Exclusions(Vec<ExclusionEntry>),
     UpdateStatus(UpdateStatusOverview),
+    AppUpdateLaunch {
+        installer_path: String,
+        version: String,
+        sha256: String,
+        note: String,
+    },
     ProtectionOverview(Box<ProtectionOverview>),
     Devices(Vec<RemovableDevice>),
     Schedules(Vec<ScanSchedule>),

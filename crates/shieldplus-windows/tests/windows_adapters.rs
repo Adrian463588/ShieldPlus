@@ -194,3 +194,29 @@ fn sprint10_and_11_pe_trust_hardware_recycle_and_hidden_adapters() {
     let software = read_installed_software_detailed();
     assert_ne!(software.len(), 0);
 }
+
+#[test]
+fn sprint13_scan_drives_and_winhttp_allowlist() {
+    use shieldplus_windows::{fs::list_scan_drives, http::parse_allowed_https_url};
+
+    let drives = list_scan_drives();
+    assert_ne!(drives.len(), 0);
+    assert!(
+        drives
+            .iter()
+            .any(|d| d.drive_kind == "fixed" && d.total_bytes > 0)
+    );
+
+    assert!(
+        parse_allowed_https_url("http://api.github.com/repos/Adrian463588/ShieldPlus/releases")
+            .is_err()
+    );
+    assert!(parse_allowed_https_url("https://example.com/file.exe").is_err());
+    let (host, port, path) = parse_allowed_https_url(
+        "https://api.github.com/repos/Adrian463588/ShieldPlus/releases?per_page=10",
+    )
+    .expect("approved GitHub API host allowed");
+    assert_eq!(host, "api.github.com");
+    assert_eq!(port, 443);
+    assert_eq!(path, "/repos/Adrian463588/ShieldPlus/releases?per_page=10");
+}

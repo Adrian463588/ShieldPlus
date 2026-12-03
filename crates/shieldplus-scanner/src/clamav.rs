@@ -10,7 +10,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(debug_assertions)]
 use std::env;
 
 use shieldplus_contracts::scan::{EngineOutcome, ScanIssue, ScanIssueKind};
@@ -811,7 +810,7 @@ pub fn has_clamav_database_files(dir: &Path) -> bool {
         .any(|file| dir.join(file).is_file())
 }
 
-/// Resolves the `freshclam.exe` executable from fixed protected locations.
+/// Resolves the `freshclam.exe` executable from fixed protected locations and `PATH`.
 #[must_use]
 pub fn discover_freshclam_executable(clamscan_exe: Option<&Path>) -> Option<PathBuf> {
     if let Some(exe_dir) = clamscan_exe.and_then(Path::parent) {
@@ -832,6 +831,11 @@ pub fn discover_freshclam_executable(clamscan_exe: Option<&Path>) -> Option<Path
                 .join("freshclam.exe"),
         );
     }
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            candidates.push(dir.join("freshclam.exe"));
+        }
+    }
     candidates.push(PathBuf::from(r"C:\Program Files\ClamAV\freshclam.exe"));
     candidates.push(PathBuf::from(
         r"C:\Program Files (x86)\ClamAV\freshclam.exe",
@@ -839,7 +843,9 @@ pub fn discover_freshclam_executable(clamscan_exe: Option<&Path>) -> Option<Path
     candidates.into_iter().find(|path| path.is_file())
 }
 
-fn discover_clamscan_executable() -> Option<PathBuf> {
+/// Resolves the `clamscan.exe` executable from bundled, `PATH`, and standard install locations.
+#[must_use]
+pub fn discover_clamscan_executable() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(current_exe) = std::env::current_exe()
         && let Some(dir) = current_exe.parent()
@@ -852,15 +858,81 @@ fn discover_clamscan_executable() -> Option<PathBuf> {
                 .join("clamscan.exe"),
         );
     }
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            candidates.push(dir.join("clamscan.exe"));
+        }
+    }
     candidates.push(PathBuf::from(r"C:\Program Files\ClamAV\clamscan.exe"));
     candidates.push(PathBuf::from(r"C:\Program Files (x86)\ClamAV\clamscan.exe"));
     candidates.into_iter().find(|path| path.is_file())
+}
+
+/// Parses `DatabaseDirectory` from `freshclam.conf` or `clamd.conf` contents.
+#[must_use]
+pub fn parse_database_directory_from_conf(contents: &str) -> Option<PathBuf> {
+    for raw_line in contents.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some(rest) = trimmed.strip_prefix("DatabaseDirectory") else {
+            continue;
+        };
+        if !rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let val = rest.trim();
+        let unquoted = val
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| val.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')))
+            .unwrap_or(val)
+            .trim();
+        if !unquoted.is_empty() {
+            return Some(PathBuf::from(unquoted));
+        }
+    }
+    None
+}
+
+/// Reads just the installed `ClamAV` engine version from `clamscan.exe --version`,
+/// even before any virus signature database is downloaded.
+#[must_use]
+pub fn probe_clamscan_engine_version(exe: &Path) -> Option<String> {
+    let output = Command::new(exe)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let combined = format!("{}\n{}", stdout, String::from_utf8_lossy(&output.stderr));
+    if let Some(parsed) = parse_clamav_version(&combined) {
+        return Some(parsed.engine_version);
+    }
+    for token in combined.split_whitespace() {
+        if let Some(rest) = token.strip_prefix("ClamAV").or(Some(token)) {
+            let trimmed = rest.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+            if trimmed.contains('.') && trimmed.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
 }
 
 fn discover_clamav_database(managed_db_dir: Option<&Path>) -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(managed) = managed_db_dir {
         candidates.push(managed.to_path_buf());
+    }
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("ShieldPlus")
+                .join("definitions")
+                .join("clamav"),
+        );
     }
     candidates.push(PathBuf::from(
         r"C:\ProgramData\ShieldPlus\definitions\clamav",
@@ -872,6 +944,37 @@ fn discover_clamav_database(managed_db_dir: Option<&Path>) -> Option<PathBuf> {
     {
         candidates.push(dir.join("engines").join("clamav").join("database"));
     }
+
+    let mut conf_dirs = Vec::new();
+    if let Some(exe) =
+        discover_clamscan_executable().or_else(|| discover_freshclam_executable(None))
+        && let Some(dir) = exe.parent()
+    {
+        conf_dirs.push(dir.to_path_buf());
+        if let Some(parent) = dir.parent() {
+            conf_dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Some(path_var) = env::var_os("PATH") {
+        for dir in env::split_paths(&path_var) {
+            conf_dirs.push(dir.clone());
+            if let Some(parent) = dir.parent() {
+                conf_dirs.push(parent.to_path_buf());
+            }
+        }
+    }
+    for dir in conf_dirs {
+        for name in ["freshclam.conf", "clamd.conf"] {
+            let conf_path = dir.join(name);
+            if conf_path.is_file()
+                && let Ok(text) = std::fs::read_to_string(&conf_path)
+                && let Some(db_dir) = parse_database_directory_from_conf(&text)
+            {
+                candidates.push(db_dir);
+            }
+        }
+    }
+
     candidates
         .into_iter()
         .find(|dir| has_clamav_database_files(dir))

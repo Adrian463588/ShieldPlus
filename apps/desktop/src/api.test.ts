@@ -4,7 +4,9 @@ import {
   assistantChat,
   assistantExecuteAction,
   cancelScan,
+  checkUpdates,
   emptyRecycleBin,
+  getActiveScans,
   getAdvancedSecurityOverview,
   getHardwareMetrics,
   getLastScan,
@@ -13,10 +15,15 @@ import {
   getScanHistory,
   getScanReport,
   inspectFileStatic,
+  installAppUpdate,
+  listScanDrives,
   ollamaDiscover,
+  pickScanTargets,
   previewCleanupWithOptions,
+  runAllUpdates,
   startQuickScan,
   startScan,
+  startScanJob,
 } from './api';
 
 const invokeMock = vi.mocked(invoke);
@@ -133,5 +140,35 @@ describe('typed desktop API', () => {
     });
     expect(invokeMock).toHaveBeenCalledWith('empty_recycle_bin', { confirmed: true });
     expect(invokeMock).toHaveBeenCalledWith('get_hardware_metrics');
+  });
+
+  it('invokes Sprint 13 concurrent multi-scan, drive enumeration, native picker, and 5-channel update commands', async () => {
+    invokeMock.mockResolvedValue({} as never);
+    const onProgress = vi.fn();
+
+    await getActiveScans();
+    await listScanDrives();
+    await pickScanTargets('folder');
+    await startScanJob({ mode: 'full', targets: ['D:\\'], useSmartCache: false }, onProgress);
+    await checkUpdates();
+    await runAllUpdates();
+    await installAppUpdate('0.1.0-alpha.3', true);
+
+    expect(invokeMock).toHaveBeenCalledWith('get_active_scans');
+    expect(invokeMock).toHaveBeenCalledWith('list_scan_drives');
+    expect(invokeMock).toHaveBeenCalledWith('pick_scan_targets', { targetKind: 'folder' });
+    expect(invokeMock).toHaveBeenCalledWith(
+      'start_scan_job',
+      expect.objectContaining({
+        request: { mode: 'full', targets: ['D:\\'], useSmartCache: false },
+        onProgress: expect.any(Object),
+      }),
+    );
+    expect(invokeMock).toHaveBeenCalledWith('check_updates');
+    expect(invokeMock).toHaveBeenCalledWith('run_all_updates');
+    expect(invokeMock).toHaveBeenCalledWith('install_app_update', {
+      version: '0.1.0-alpha.3',
+      confirmed: true,
+    });
   });
 });

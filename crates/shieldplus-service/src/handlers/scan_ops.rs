@@ -9,10 +9,13 @@ use shieldplus_contracts::{
     scan::{ApiError, ApiErrorCode, ExclusionEntry, ExclusionKind, ScanEngine, ScanJobStatus},
 };
 use shieldplus_scanner::{
-    bundles::BundleVerifier, quarantine::QuarantineError, updater::UpdateError,
+    bundles::{BundleVerifier, sha256_file_hex},
+    clamav::discover_clamscan_executable,
+    quarantine::QuarantineError,
+    updater::UpdateError,
 };
 use shieldplus_storage::redact_sensitive_paths;
-use shieldplus_windows::pipe::CallerIdentity;
+use shieldplus_windows::{fs::list_scan_drives, pipe::CallerIdentity};
 use uuid::Uuid;
 
 use super::map_storage_err;
@@ -37,14 +40,16 @@ pub fn handle(
             Ok(ServiceReply::MaybeScanReport(report.map(Box::new)))
         }
         ServiceOperation::GetActiveScan => {
-            let guard = ctx
-                .active_scan
-                .lock()
-                .map_err(|_| internal_err("Scan state lock failed"))?;
-            Ok(ServiceReply::MaybeScanProgress(
-                guard.as_ref().map(|h| h.progress.clone()),
-            ))
+            let active = ctx
+                .primary_active_scan()
+                .map_err(|msg| internal_err(&msg))?;
+            Ok(ServiceReply::MaybeScanProgress(active))
         }
+        ServiceOperation::GetActiveScans => {
+            let list = ctx.list_active_scans().map_err(|msg| internal_err(&msg))?;
+            Ok(ServiceReply::ActiveScans(list))
+        }
+        ServiceOperation::ListScanDrives => Ok(ServiceReply::ScanDrives(list_scan_drives())),
         ServiceOperation::GetScanHistory { page } => {
             let hist = ctx
                 .storage
@@ -180,9 +185,34 @@ pub fn handle(
                 .map_err(map_update_err)?;
             Ok(ServiceReply::UpdateStatus(overview))
         }
+        ServiceOperation::CheckUpdates => {
+            let clam = ctx.discover_clamav();
+            let overview = ctx
+                .updater
+                .check_for_updates(&ctx.storage, clam.as_ref())
+                .map_err(map_update_err)?;
+            Ok(ServiceReply::UpdateStatus(overview))
+        }
+        ServiceOperation::RunAllUpdates => {
+            let clam = ctx.discover_clamav();
+            let overview = ctx
+                .updater
+                .run_all_updates(&ctx.storage, clam.as_ref())
+                .map_err(map_update_err)?;
+            ctx.log_event(
+                "update",
+                "info",
+                "Update check & definitions refresh completed",
+                "Verified online release metadata and refreshed available security channels.",
+            );
+            Ok(ServiceReply::UpdateStatus(overview))
+        }
         ServiceOperation::RunFreshClamUpdate => {
             let clam = ctx.discover_clamav();
-            let exe = clam.as_ref().map(|c| c.executable().to_path_buf());
+            let exe = clam
+                .as_ref()
+                .map(|c| c.executable().to_path_buf())
+                .or_else(discover_clamscan_executable);
             ctx.updater
                 .run_freshclam_update(&ctx.storage, exe.as_deref())
                 .map_err(map_update_err)?;
@@ -198,6 +228,28 @@ pub fn handle(
                 .overview(&ctx.storage, fresh_clam.as_ref())
                 .map_err(map_update_err)?;
             Ok(ServiceReply::UpdateStatus(overview))
+        }
+        ServiceOperation::InstallAppUpdate { version, .. } => {
+            let path = ctx
+                .updater
+                .stage_verified_app_installer(&ctx.storage, Some(&version))
+                .map_err(map_update_err)?;
+            let (sha256, _) = sha256_file_hex(&path)
+                .map_err(|e| internal_err(&format!("Unable to hash staged installer: {e}")))?;
+            ctx.log_event(
+                "update",
+                "info",
+                "ShieldPlus installer verified",
+                &format!("Verified SHA-256 of ShieldPlus installer v{version} ready to launch."),
+            );
+            Ok(ServiceReply::AppUpdateLaunch {
+                installer_path: path.to_string_lossy().into_owned(),
+                version: version.clone(),
+                sha256,
+                note: format!(
+                    "Verified SHA-256 of ShieldPlus installer v{version}; ready to launch interactively."
+                ),
+            })
         }
         ServiceOperation::ImportOfflineBundle { bundle_path } => {
             let verifier =
@@ -251,50 +303,44 @@ fn toggle_scan_pause(
     pause: bool,
 ) -> Result<ServiceReply, ApiError> {
     let mut guard = ctx
-        .active_scan
+        .active_scans
         .lock()
         .map_err(|_| internal_err("Scan lock poisoned"))?;
-    let Some(handle) = guard.as_mut() else {
+    let Some(handle) = guard.iter_mut().find(|h| h.job_id == job_id) else {
         return Err(ApiError {
             code: ApiErrorCode::ScanNotRunning,
-            message: "No active scan is currently running.".to_owned(),
+            message: format!("Scan '{job_id}' is not active."),
         });
     };
-    if handle.job_id != job_id {
-        return Err(ApiError {
-            code: ApiErrorCode::ScanNotRunning,
-            message: format!("Scan '{job_id}' is not the active scan."),
-        });
-    }
     handle.paused.store(pause, Ordering::Relaxed);
     handle.progress.status = if pause {
         ScanJobStatus::Paused
     } else {
         ScanJobStatus::Running
     };
+    handle.progress.status_detail = Some(if pause {
+        "Paused".to_owned()
+    } else {
+        "Resuming scan...".to_owned()
+    });
     Ok(ServiceReply::Ack)
 }
 
 fn cancel_active_scan(ctx: &ServiceContext, job_id: &str) -> Result<ServiceReply, ApiError> {
     let mut guard = ctx
-        .active_scan
+        .active_scans
         .lock()
         .map_err(|_| internal_err("Scan lock poisoned"))?;
-    let Some(handle) = guard.as_mut() else {
+    let Some(handle) = guard.iter_mut().find(|h| h.job_id == job_id) else {
         return Err(ApiError {
             code: ApiErrorCode::ScanNotRunning,
-            message: "No active scan is currently running.".to_owned(),
+            message: format!("Scan '{job_id}' is not active."),
         });
     };
-    if handle.job_id != job_id {
-        return Err(ApiError {
-            code: ApiErrorCode::ScanNotRunning,
-            message: format!("Scan '{job_id}' is not the active scan."),
-        });
-    }
     handle.cancelled.store(true, Ordering::Relaxed);
     handle.paused.store(false, Ordering::Relaxed);
-    handle.progress.status = ScanJobStatus::Cancelled;
+    handle.progress.status = ScanJobStatus::Cancelling;
+    handle.progress.status_detail = Some("Cancelling...".to_owned());
     Ok(ServiceReply::Ack)
 }
 
