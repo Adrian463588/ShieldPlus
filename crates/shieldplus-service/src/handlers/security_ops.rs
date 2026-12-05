@@ -1,5 +1,6 @@
 use std::{
-    fs,
+    fs::{self, OpenOptions},
+    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -19,14 +20,9 @@ use uuid::Uuid;
 
 use super::map_storage_err;
 use crate::{
-    monitors::apply_monitoring_state,
+    monitors::{apply_monitoring_state, has_canary_markers, is_local_disk_path},
     state::{ServiceContext, now_unix_seconds},
 };
-
-const CANARY_FILENAMES: [&str; 2] = [
-    ".shieldplus_canary_readme.txt",
-    ".shieldplus_canary_probe.docx",
-];
 
 /// Returns the verified audit ledger across all 10 analyzed GitHub reference repositories (`E12-F01`).
 #[must_use]
@@ -185,7 +181,13 @@ fn get_overview(ctx: &Arc<ServiceContext>) -> Result<ServiceReply, ApiError> {
         .storage
         .list_integrity_baselines()
         .map_err(map_storage_err)?;
-    let canary = ctx.storage.get_canary_state().map_err(map_storage_err)?;
+    let mut canary = ctx.storage.get_canary_state().map_err(map_storage_err)?;
+    if canary.enabled
+        && canary.status == CanaryStatus::ArmedAlertOnly
+        && !has_canary_markers(&canary)
+    {
+        canary.status = CanaryStatus::BlockedOrMissing;
+    }
     let correlated_threats = ctx
         .storage
         .list_correlated_threats(50)
@@ -353,12 +355,6 @@ fn configure_canary(
 ) -> Result<ServiceReply, ApiError> {
     let prev = ctx.storage.get_canary_state().map_err(map_storage_err)?;
     if !enabled {
-        for raw_file in &prev.canary_files {
-            let p = Path::new(raw_file);
-            if p.is_file() && !is_reparse_point(p) {
-                let _ = fs::remove_file(p);
-            }
-        }
         let next = CanaryState {
             enabled: false,
             directory: None,
@@ -370,11 +366,12 @@ fn configure_canary(
         ctx.storage
             .save_canary_state(&next)
             .map_err(map_storage_err)?;
+        refresh_canary_watch(ctx);
         ctx.log_event(
             "canary",
             "info",
             "Synthetic canary decoys disarmed",
-            "Removed ShieldPlus alert-only synthetic canary markers.",
+            "Canary alerts are off. Marker files were left in place.",
         );
         return get_overview(ctx);
     }
@@ -387,41 +384,60 @@ fn configure_canary(
             message: "Choose a writable user folder for synthetic canary decoys.".to_owned(),
         })?;
     let dir_path = PathBuf::from(raw_dir);
-    let lower = raw_dir.to_ascii_lowercase();
-    if !dir_path.is_absolute()
+    let invalid_folder = || ApiError {
+        code: ApiErrorCode::InvalidInput,
+        message: "Choose an accessible local folder outside Windows and ShieldPlus data."
+            .to_owned(),
+    };
+    if !is_local_disk_path(&dir_path)
         || !dir_path.is_dir()
-        || is_reparse_point(&dir_path)
-        || lower.starts_with(r"c:\windows")
-        || lower.starts_with(r"c:\program files")
-        || dir_path.starts_with(ctx.quarantine.vault_dir())
+        || dir_path.ancestors().any(is_reparse_point)
     {
-        return Err(ApiError {
-            code: ApiErrorCode::InvalidInput,
-            message: "Canary directory must be an accessible non-system folder.".to_owned(),
-        });
+        return Err(invalid_folder());
+    }
+    let canonical = fs::canonicalize(&dir_path).map_err(|_| invalid_folder())?;
+    let restricted = ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(PathBuf::from)
+        .chain([ctx.config.data_dir.clone()]);
+    if !is_local_disk_path(&canonical)
+        || restricted
+            .filter_map(|p| fs::canonicalize(p).ok())
+            .any(|restricted_root| {
+                canonical.ancestors().any(|ancestor| {
+                    ancestor
+                        .to_string_lossy()
+                        .eq_ignore_ascii_case(&restricted_root.to_string_lossy())
+                })
+            })
+    {
+        return Err(invalid_folder());
     }
 
-    let mut created_files = Vec::new();
-    for filename in CANARY_FILENAMES {
-        let target = dir_path.join(filename);
-        if is_reparse_point(&target) {
-            continue;
-        }
-        let payload = b"SHIELDPLUS-SYNTHETIC-CANARY-DECOY\nAlert-only decoy fixture. Contains zero credentials or personal data.\n";
-        fs::write(&target, payload).map_err(|e| ApiError {
-            code: ApiErrorCode::InvalidInput,
-            message: format!(
-                "Failed creating synthetic canary marker {}: {e}",
-                target.display()
-            ),
-        })?;
-        created_files.push(target.to_string_lossy().into_owned());
+    if fs::canonicalize(&canonical).map_err(|_| invalid_folder())? != canonical
+        || canonical.ancestors().any(is_reparse_point)
+    {
+        return Err(invalid_folder());
     }
+    let dir_path = canonical;
+    let target = dir_path.join(format!(".shieldplus_canary_{}.txt", Uuid::new_v4()));
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)
+        .and_then(|mut file| {
+            file.write_all(b"ShieldPlus canary marker. This file contains no personal data.\n")
+        })
+        .map_err(|e| ApiError {
+            code: ApiErrorCode::InvalidInput,
+            message: format!("Could not create a marker in the selected folder: {e}"),
+        })?;
 
     let state = CanaryState {
         enabled: true,
         directory: Some(dir_path.to_string_lossy().into_owned()),
-        canary_files: created_files,
+        canary_files: vec![target.to_string_lossy().into_owned()],
         status: CanaryStatus::ArmedAlertOnly,
         last_event_unix_seconds: prev.last_event_unix_seconds,
         last_event_detail: prev.last_event_detail,
@@ -429,11 +445,7 @@ fn configure_canary(
     ctx.storage
         .save_canary_state(&state)
         .map_err(map_storage_err)?;
-    if let Ok(settings) = ctx.storage.get_settings()
-        && settings.monitoring_enabled
-    {
-        apply_monitoring_state(ctx, true, vec![dir_path.clone()]);
-    }
+    refresh_canary_watch(ctx);
     ctx.log_event(
         "canary",
         "info",
@@ -444,6 +456,18 @@ fn configure_canary(
         ),
     );
     get_overview(ctx)
+}
+
+fn refresh_canary_watch(ctx: &Arc<ServiceContext>) {
+    if let Ok(settings) = ctx.storage.get_settings()
+        && settings.monitoring_enabled
+    {
+        let current = ctx.monitor.lock().map_or_else(
+            |_| Vec::new(),
+            |monitor| monitor.watched_paths.iter().map(PathBuf::from).collect(),
+        );
+        apply_monitoring_state(ctx, true, current);
+    }
 }
 
 fn inspect_file_static(raw_path: &str) -> Result<ServiceReply, ApiError> {

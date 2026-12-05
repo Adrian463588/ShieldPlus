@@ -106,7 +106,7 @@ fn filesystem_adapters_inspect_identity_media_drives_and_watch_events() {
     let seen_clone = Arc::clone(&seen_create);
 
     let watcher = thread::spawn(move || {
-        let _ = run_directory_watcher(&watch_dir, &stop_clone, |batch| {
+        let _ = run_directory_watcher(&watch_dir, &stop_clone, true, |batch| {
             if batch
                 .events
                 .iter()

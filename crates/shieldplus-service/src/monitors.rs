@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf, Prefix},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -16,7 +16,7 @@ use shieldplus_contracts::{
         RemovableDevice, ScanSchedule, ScheduleCadence, UsbPolicy,
     },
     scan::{ScanEngine, ScanMode, ScanRequest},
-    security_intel::CanaryStatus,
+    security_intel::{CanaryState, CanaryStatus},
 };
 use shieldplus_windows::fs::{
     FsWatchAction, FsWatchBatch, enumerate_removable_volumes, is_reparse_point,
@@ -67,37 +67,84 @@ pub fn apply_monitoring_state(
         guard.coverage_gap = roots.is_empty();
     }
 
-    for root in roots {
+    let canary_watch = ctx.storage.get_canary_state().ok().and_then(|state| {
+        if state.enabled
+            && state.status == CanaryStatus::ArmedAlertOnly
+            && has_canary_markers(&state)
+        {
+            let root = PathBuf::from(state.directory.as_ref()?);
+            Some((root, Some(state)))
+        } else {
+            None
+        }
+    });
+    for (root, canary) in roots
+        .into_iter()
+        .map(|root| (root, None))
+        .chain(canary_watch)
+    {
         let local_ctx = Arc::clone(ctx);
         let local_stop = Arc::clone(&stop_flag);
         let handle = thread::Builder::new()
             .name("fs-watcher".to_owned())
             .spawn(move || {
-                watch_single_root(&local_ctx, &root, &local_stop);
+                watch_single_root(&local_ctx, &root, &local_stop, canary.as_ref());
             });
         if let Ok(h) = handle {
             handles.push(h);
+        } else if let Ok(mut guard) = ctx.monitor.lock() {
+            guard.coverage_gap = true;
         }
     }
 
     ctx.set_watchers(Some((stop_flag, handles)));
 }
 
-fn watch_single_root(ctx: &Arc<ServiceContext>, root: &Path, stop_flag: &Arc<AtomicBool>) {
+fn watch_single_root(
+    ctx: &Arc<ServiceContext>,
+    root: &Path,
+    stop_flag: &Arc<AtomicBool>,
+    canary: Option<&CanaryState>,
+) {
     let combined_stop = Arc::new(AtomicBool::new(false));
     let stopper = Arc::clone(&combined_stop);
     let local_stop = Arc::clone(stop_flag);
     let global_stop = Arc::clone(&ctx.shutdown);
     let bridge = thread::spawn(move || {
-        while !local_stop.load(Ordering::Relaxed) && !global_stop.load(Ordering::Relaxed) {
+        while !stopper.load(Ordering::Relaxed)
+            && !local_stop.load(Ordering::Relaxed)
+            && !global_stop.load(Ordering::Relaxed)
+        {
             thread::sleep(Duration::from_millis(100));
         }
         stopper.store(true, Ordering::Relaxed);
     });
 
     let mut recent_debounce: HashMap<String, Instant> = HashMap::new();
-    let result = run_directory_watcher(root, &combined_stop, |batch| {
-        handle_watch_batch(ctx, batch, &mut recent_debounce);
+    let result = run_directory_watcher(root, &combined_stop, canary.is_none(), |batch| {
+        if let Some(armed) = canary {
+            if batch.overflowed {
+                if let Ok(mut guard) = ctx.monitor.lock() {
+                    guard.coverage_gap = true;
+                }
+                ctx.log_event(
+                    "canary",
+                    "medium",
+                    "Canary monitoring gap",
+                    "Windows reported a missed batch of folder changes.",
+                );
+            }
+            if let Some(event) = batch
+                .events
+                .iter()
+                .find(|event| is_canary_path(armed, &event.path))
+                && record_canary_trigger(ctx, armed, &event.path)
+            {
+                combined_stop.store(true, Ordering::Relaxed);
+            }
+        } else {
+            handle_watch_batch(ctx, batch, &mut recent_debounce);
+        }
     });
     combined_stop.store(true, Ordering::Relaxed);
     let _ = bridge.join();
@@ -145,21 +192,11 @@ fn handle_watch_batch(
     let defs_dir = ctx.config.data_dir.join("definitions");
     let loaded_yara = ctx.load_yara();
     let settings = ctx.storage.get_settings().unwrap_or_default();
-    let mut canary_state = ctx.storage.get_canary_state().ok().filter(|c| c.enabled);
-
     for ev in batch.events {
         if ev.path.starts_with(vault_dir) || ev.path.starts_with(&defs_dir) {
             continue;
         }
         let key = ev.path.to_string_lossy().to_ascii_lowercase();
-        if let Some(ref mut canary) = canary_state
-            && canary
-                .canary_files
-                .iter()
-                .any(|f| f.eq_ignore_ascii_case(&key))
-        {
-            record_canary_trigger(ctx, canary, &ev.path, ev.action, now);
-        }
         if let Some(prev) = debounce.get(&key)
             && now_instant.duration_since(*prev) < DEBOUNCE_WINDOW
         {
@@ -285,31 +322,59 @@ fn inspect_watched_file(
     );
 }
 
-fn record_canary_trigger(
-    ctx: &Arc<ServiceContext>,
-    canary: &mut shieldplus_contracts::security_intel::CanaryState,
-    path: &Path,
-    action: FsWatchAction,
-    now: u64,
-) {
-    let detail = format!(
-        "Synthetic canary decoy touched ({action:?}): {}",
-        path.display()
-    );
-    canary.status = CanaryStatus::TriggeredAlert;
-    canary.last_event_unix_seconds = Some(now);
-    canary.last_event_detail = Some(detail.clone());
-    let _ = ctx.storage.save_canary_state(canary);
+pub(crate) fn is_local_disk_path(path: &Path) -> bool {
+    let mut parts = path.components();
+    matches!(parts.next(), Some(Component::Prefix(prefix))
+        if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+        && parts.next() == Some(Component::RootDir)
+        && parts.clone().next().is_some()
+        && parts.all(|part| matches!(part, Component::Normal(name) if !name.to_string_lossy().contains([':', '\0'])))
+}
+
+pub(crate) fn has_canary_markers(canary: &CanaryState) -> bool {
+    let Some(root) = canary.directory.as_deref().map(Path::new) else {
+        return false;
+    };
+    is_local_disk_path(root)
+        && !root.ancestors().any(is_reparse_point)
+        && !canary.canary_files.is_empty()
+        && canary.canary_files.iter().all(|item| {
+            let path = Path::new(item);
+            path.parent() == Some(root) && !is_reparse_point(path) && path.is_file()
+        })
+}
+
+fn is_canary_path(canary: &CanaryState, path: &Path) -> bool {
+    let path = path.to_string_lossy();
+    canary
+        .canary_files
+        .iter()
+        .any(|item| path.eq_ignore_ascii_case(item))
+}
+
+fn record_canary_trigger(ctx: &Arc<ServiceContext>, armed: &CanaryState, path: &Path) -> bool {
+    let now = now_unix_seconds();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let detail = format!("Windows reported a change to the marker {name}.");
+    match ctx.storage.record_canary_change(armed, now, &detail) {
+        Ok(true) => {}
+        Ok(false) => return false,
+        Err(error) => {
+            ctx.record_error(&format!("Failed to record canary alert: {error}"));
+            return false;
+        }
+    }
     let _ = ctx.storage.record_correlated_finding(
         &path.to_string_lossy(),
         None,
         "canaryDecoy",
-        "CanaryTrapTouched",
+        "Canary marker changed",
         "high",
         now,
     );
-    ctx.push_notification("high", "Canary decoy modified", &detail, "/protection");
-    ctx.log_event("canary", "high", "Synthetic canary alert", &detail);
+    ctx.push_notification("high", "Canary marker changed", &detail, "/protection");
+    ctx.log_event("canary", "high", "Canary marker changed", &detail);
+    true
 }
 
 fn record_ransomware_burst_alert(ctx: &Arc<ServiceContext>, last_path: &Path) {

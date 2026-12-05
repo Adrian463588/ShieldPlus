@@ -1,6 +1,6 @@
 [package]
 name = "shieldplus-service"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,10 @@ rust-version.workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "=1.0.154"
-shieldplus-contracts = { path = "../shieldplus-contracts", version = "0.1.0-alpha.7" }
-shieldplus-scanner = { path = "../shieldplus-scanner", version = "0.1.0-alpha.7" }
-shieldplus-storage = { path = "../shieldplus-storage", version = "0.1.0-alpha.7" }
-shieldplus-windows = { path = "../shieldplus-windows", version = "0.1.0-alpha.7" }
+shieldplus-contracts = { path = "../shieldplus-contracts", version = "0.1.0-alpha.8" }
+shieldplus-scanner = { path = "../shieldplus-scanner", version = "0.1.0-alpha.8" }
+shieldplus-storage = { path = "../shieldplus-storage", version = "0.1.0-alpha.8" }
+shieldplus-windows = { path = "../shieldplus-windows", version = "0.1.0-alpha.8" }
 uuid = { version = "=1.29.3", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
