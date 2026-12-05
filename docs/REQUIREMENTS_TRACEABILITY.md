@@ -170,3 +170,5 @@ See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for deta
 | E18-F03 | S16 | `10s` cold pipe startup window, Ollama `keep_alive: "10m"`, `150s` chat read timeout & non-blocking model prewarm | TC-E18-F03 | VERIFIED |
 | E18-F04 | S16 | `v0.1.0-alpha.6` NSIS installer + portable ZIP release packaging, live Windows 11 verification & Revision 18 evidence | TC-E18-F04 | VERIFIED |
 | E19-F01 | S17 | Simplified Ponytail CI workflow (`ci.yml`), best-practice download-first `README.md` with full 9-screen dark gallery (`docs/screenshots/`) & `v0.1.0-alpha.7` release | TC-E19-F01 | VERIFIED |
+
+The repository-enrichment harness reuses the earlier E15 numbering. Its continuation scope uses `S13R` IDs in [Revision 20](../revisions/Revision_20/ACCEPTANCE.md).

@@ -20,6 +20,8 @@ Runs **alongside** Microsoft Defender and Windows Firewall — no account, no VP
 
 ## Download & Quick Start
 
+The published download is `v0.1.0-alpha.7`. The `0.1.0-alpha.8` candidate adds scanner provenance and safer canary alerts. Its acceptance and release status are tracked in [Revision 20](revisions/Revision_20/ACCEPTANCE.md).
+
 Pick whichever package fits how you prefer to run Windows apps (requires Windows 10 or 11 x64):
 
 | Option | Who It Is For | Direct Link |
@@ -30,7 +32,7 @@ Pick whichever package fits how you prefer to run Windows apps (requires Windows
 
 ### Get Running in 3 Simple Steps
 1. **Download & Open**: Run `ShieldPlus_0.1.0-alpha.7_x64-setup.exe` (or extract the `.zip` and launch `shieldplus-desktop.exe`).
-   > **SmartScreen note:** Because pre-release alpha builds are currently unsigned pending EV Authenticode code signing (`E14-F05`), Windows SmartScreen may ask before running — choose **More info -> Run anyway** after verifying the file hash from `SHA256SUMS.txt`.
+   > Alpha.7 is unsigned. Check the download against `SHA256SUMS.txt` and follow your Windows security policy.
 2. **Approve Administrator UAC**: Click **Yes** on the Windows prompt so ShieldPlus can inspect protected system folders and manage Windows Firewall rules safely.
 3. **Click Quick Scan**: ShieldPlus ships with built-in **YARA-X** rules offline — no setup required. Leave Microsoft Defender, UAC, Secure Boot, and Windows Firewall enabled; ShieldPlus complements them rather than turning them off.
 
@@ -150,8 +152,8 @@ node .\scripts\generate-sbom.mjs target/release-evidence
 ```
 
 Outputs are created at:
-- `target\release\bundle\nsis\ShieldPlus_0.1.0-alpha.7_x64-setup.exe`
-- `target\release\bundle\portable\ShieldPlus_0.1.0-alpha.7_x64-portable.zip`
+- `target\release\bundle\nsis\ShieldPlus_0.1.0-alpha.8_x64-setup.exe`
+- `target\release\bundle\portable\ShieldPlus_0.1.0-alpha.8_x64-portable.zip`
 - `target\release\shieldplus-desktop.exe` and `target\release\shieldplus-service.exe`
 - `target\release-evidence\SHA256SUMS.txt` and `target\release-evidence\sbom-spdx.json`
 

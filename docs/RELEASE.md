@@ -1,6 +1,8 @@
 # Build, update and release
 
-## Ready-to-use alpha installer and portable bundle (`0.1.0-alpha.7`)
+## Alpha.8 candidate
+
+The checkout builds `0.1.0-alpha.8`. The current public alpha is `0.1.0-alpha.7`. The candidate still needs Authenticode signing, live upgrade verification with the previous sidecar running, and release approval. [Revision 20 acceptance](../revisions/Revision_20/ACCEPTANCE.md).
 
 Run from the repository root on Windows x64 (`pwsh` or Windows PowerShell 5.1):
 
