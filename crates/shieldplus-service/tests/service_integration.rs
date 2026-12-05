@@ -509,19 +509,7 @@ fn canary_keeps_existing_files_and_latches_a_single_windows_change_alert() {
     assert_eq!(armed.canary.status, CanaryStatus::ArmedAlertOnly);
     assert_eq!(armed.canary.canary_files.len(), 1);
     let marker = std::path::PathBuf::from(&armed.canary.canary_files[0]);
-    let deadline = std::time::Instant::now() + Duration::from_secs(4);
-    loop {
-        fs::write(&marker, b"benign QA modification").expect("modify synthetic marker");
-        std::thread::sleep(Duration::from_millis(100));
-        let state = host.ctx.storage.get_canary_state().expect("canary state");
-        if state.status == CanaryStatus::TriggeredAlert {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "Windows marker change was not observed"
-        );
-    }
+    wait_for_canary_change(&host.ctx.storage, &marker);
     fs::write(&marker, b"another benign change").expect("repeat marker change");
     std::thread::sleep(Duration::from_millis(250));
     let evidence = host
@@ -570,6 +558,52 @@ fn canary_keeps_existing_files_and_latches_a_single_windows_change_alert() {
             .hit_count,
         1
     );
+    host.shutdown();
+}
+
+fn wait_for_canary_change(storage: &shieldplus_storage::Storage, marker: &std::path::Path) {
+    use shieldplus_contracts::security_intel::CanaryStatus;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        fs::write(marker, b"benign QA modification").expect("modify synthetic marker");
+        std::thread::sleep(Duration::from_millis(100));
+        if storage.get_canary_state().expect("canary state").status == CanaryStatus::TriggeredAlert
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Windows marker change was not observed"
+        );
+    }
+}
+
+#[test]
+fn canary_status_reports_missing_after_monitoring_is_disabled() {
+    use shieldplus_contracts::security_intel::CanaryStatus;
+    use shieldplus_service::monitors::apply_monitoring_state;
+
+    let data = TempDir::new().expect("service data");
+    let monitored = TempDir::new().expect("monitoring folder");
+    let markers = TempDir::new().expect("marker directory");
+    let config = test_config(&data);
+    let pipe = config.pipe_name.clone();
+    let mut host = ServiceHost::start(config).expect("start isolated Windows service");
+    let send = |op| call_pipe_operation(&pipe, Duration::from_secs(3), op).expect("request");
+    let arm = || ServiceOperation::ConfigureCanaryDir {
+        directory: Some(markers.path().to_string_lossy().into_owned()),
+        enabled: true,
+    };
+    let ServiceReply::AdvancedSecurityOverview(armed) = send(arm()) else {
+        panic!("expected canary overview");
+    };
+    apply_monitoring_state(&host.ctx, true, vec![monitored.path().to_path_buf()]);
+    wait_for_canary_change(
+        &host.ctx.storage,
+        std::path::Path::new(&armed.canary.canary_files[0]),
+    );
+    let persisted = host.ctx.storage.get_canary_state().expect("previous alert");
     let ServiceReply::Settings(settings) = send(ServiceOperation::GetSettings) else {
         panic!("expected settings");
     };
@@ -585,12 +619,7 @@ fn canary_keeps_existing_files_and_latches_a_single_windows_change_alert() {
         panic!("expected protection overview");
     };
     assert!(!stopped.monitoring.active);
-    let ServiceReply::AdvancedSecurityOverview(rearmed) =
-        send(ServiceOperation::ConfigureCanaryDir {
-            directory: Some(markers.path().to_string_lossy().into_owned()),
-            enabled: true,
-        })
-    else {
+    let ServiceReply::AdvancedSecurityOverview(rearmed) = send(arm()) else {
         panic!("expected canary overview");
     };
     let new_marker = &rearmed.canary.canary_files[0];
