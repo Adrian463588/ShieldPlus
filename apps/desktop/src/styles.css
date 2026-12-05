@@ -588,6 +588,16 @@ textarea {
   word-break: break-word;
 }
 
+.scan-engine-summary {
+  grid-template-columns: minmax(4rem, 7rem) minmax(0, 1fr);
+  margin: 0 0 16px;
+}
+
+.scan-engine-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .row-actions {
   display: flex;
   flex-wrap: wrap;

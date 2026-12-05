@@ -302,6 +302,37 @@ fn integrity_baselines_canary_state_and_correlated_threats_persist_cleanly() {
 }
 
 #[test]
+fn delayed_correlation_preserves_latest_evidence_and_expands_time_window() {
+    let store = Storage::open_in_memory().expect("open memory store");
+    let sha256 = "a".repeat(64);
+    store
+        .record_correlated_finding(
+            "newer.txt",
+            Some(&sha256),
+            "clamAv",
+            "Latest",
+            "medium",
+            200,
+        )
+        .expect("save current observation");
+    store
+        .record_correlated_finding("older.txt", Some(&sha256), "yaraX", "Delayed", "high", 100)
+        .expect("save delayed observation");
+    let records = store
+        .list_correlated_threats(10)
+        .expect("list observations");
+    let evidence = &records[0];
+    assert_eq!(records.len(), 1);
+    assert_eq!(evidence.first_seen_unix_seconds, 100);
+    assert_eq!(evidence.last_seen_unix_seconds, 200);
+    assert_eq!(evidence.subject_path, "newer.txt");
+    assert!(evidence.summary.contains("Latest"));
+    assert_eq!(evidence.engines.len(), 2);
+    assert_eq!(evidence.hit_count, 2);
+    assert_eq!(evidence.severity, "high");
+}
+
+#[test]
 fn sprint13_v4_update_channel_state_and_extended_scan_report_persist() {
     let store = Storage::open_in_memory().expect("open memory store");
     assert_eq!(store.schema_version().expect("schema version"), 4);

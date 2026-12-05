@@ -465,6 +465,150 @@ fn network_privacy_and_shredder_work_via_pipe() {
 }
 
 #[test]
+fn canary_keeps_existing_files_and_latches_a_single_windows_change_alert() {
+    use shieldplus_contracts::security_intel::CanaryStatus;
+    use shieldplus_service::monitors::apply_monitoring_state;
+
+    let data = TempDir::new().expect("service data");
+    let watched = TempDir::new().expect("ordinary watch root");
+    let markers = TempDir::new().expect("marker directory");
+    let existing = markers.path().join(".shieldplus_canary_readme.txt");
+    fs::write(&existing, b"user file").expect("existing file fixture");
+    let config = test_config(&data);
+    let pipe = config.pipe_name.clone();
+    let mut host = ServiceHost::start(config).expect("start isolated Windows service");
+    let send = |op| call_pipe_operation(&pipe, Duration::from_secs(3), op).expect("request");
+    let settings = host
+        .ctx
+        .storage
+        .get_settings()
+        .expect("read monitoring policy");
+    host.ctx
+        .storage
+        .update_settings(
+            &SettingsPatch {
+                monitoring_enabled: Some(true),
+                ..SettingsPatch::default()
+            },
+            settings.revision,
+        )
+        .expect("enable monitoring for disposable fixtures");
+    apply_monitoring_state(&host.ctx, true, vec![watched.path().to_path_buf()]);
+    let ServiceReply::AdvancedSecurityOverview(armed) =
+        send(ServiceOperation::ConfigureCanaryDir {
+            directory: Some(markers.path().to_string_lossy().into_owned()),
+            enabled: true,
+        })
+    else {
+        panic!("expected canary overview");
+    };
+    assert_eq!(
+        fs::read(&existing).expect("existing file preserved"),
+        b"user file"
+    );
+    assert_eq!(armed.canary.status, CanaryStatus::ArmedAlertOnly);
+    assert_eq!(armed.canary.canary_files.len(), 1);
+    let marker = std::path::PathBuf::from(&armed.canary.canary_files[0]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        fs::write(&marker, b"benign QA modification").expect("modify synthetic marker");
+        std::thread::sleep(Duration::from_millis(100));
+        let state = host.ctx.storage.get_canary_state().expect("canary state");
+        if state.status == CanaryStatus::TriggeredAlert {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Windows marker change was not observed"
+        );
+    }
+    fs::write(&marker, b"another benign change").expect("repeat marker change");
+    std::thread::sleep(Duration::from_millis(250));
+    let evidence = host
+        .ctx
+        .storage
+        .list_correlated_threats(10)
+        .expect("correlations");
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].hit_count, 1);
+    assert!(evidence[0].summary.contains("changed"));
+    let ServiceReply::ProtectionOverview(protection) =
+        send(ServiceOperation::GetProtectionOverview)
+    else {
+        panic!("expected protection overview");
+    };
+    assert!(
+        protection
+            .monitoring
+            .watched_paths
+            .contains(&watched.path().to_string_lossy().into_owned())
+    );
+
+    let ServiceReply::AdvancedSecurityOverview(disarmed) =
+        send(ServiceOperation::ConfigureCanaryDir {
+            directory: None,
+            enabled: false,
+        })
+    else {
+        panic!("expected canary overview");
+    };
+    assert_eq!(disarmed.canary.status, CanaryStatus::Inactive);
+    assert_eq!(
+        fs::read(&marker).expect("modified marker retained"),
+        b"another benign change"
+    );
+    fs::write(&marker, b"change after disarm").expect("inactive marker");
+    std::thread::sleep(Duration::from_millis(200));
+    let persisted = host.ctx.storage.get_canary_state().expect("canary state");
+    assert_eq!(persisted.status, CanaryStatus::Inactive);
+    assert!(persisted.last_event_unix_seconds.is_some());
+    assert_eq!(
+        host.ctx
+            .storage
+            .list_correlated_threats(10)
+            .expect("correlations")[0]
+            .hit_count,
+        1
+    );
+    let ServiceReply::Settings(settings) = send(ServiceOperation::GetSettings) else {
+        panic!("expected settings");
+    };
+    send(ServiceOperation::UpdateSettings {
+        patch: SettingsPatch {
+            monitoring_enabled: Some(false),
+            ..SettingsPatch::default()
+        },
+        expected_revision: settings.revision,
+    });
+    let ServiceReply::ProtectionOverview(stopped) = send(ServiceOperation::GetProtectionOverview)
+    else {
+        panic!("expected protection overview");
+    };
+    assert!(!stopped.monitoring.active);
+    let ServiceReply::AdvancedSecurityOverview(rearmed) =
+        send(ServiceOperation::ConfigureCanaryDir {
+            directory: Some(markers.path().to_string_lossy().into_owned()),
+            enabled: true,
+        })
+    else {
+        panic!("expected canary overview");
+    };
+    let new_marker = &rearmed.canary.canary_files[0];
+    fs::remove_file(new_marker).expect("remove the new disposable marker");
+    let ServiceReply::AdvancedSecurityOverview(missing) =
+        send(ServiceOperation::GetAdvancedSecurityOverview)
+    else {
+        panic!("expected canary overview");
+    };
+    assert_eq!(missing.canary.status, CanaryStatus::BlockedOrMissing);
+    assert_eq!(
+        missing.canary.last_event_detail,
+        persisted.last_event_detail
+    );
+    host.shutdown();
+}
+
+#[test]
 fn sprint10_and_11_security_and_maintenance_ops_work_via_pipe() {
     use shieldplus_contracts::{
         security_intel::{CanaryStatus, IntegrityBaselineStatus, SignatureTrustStatus},

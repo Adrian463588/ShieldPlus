@@ -1,11 +1,14 @@
-import type { ScanJobStatus, ScanReport } from './api';
+import type { EngineOutcome, ScanJobStatus, ScanReport } from './api';
 import { formatUnixTime } from './views/format';
 
-export function engineStateLabel(state: string): string {
-  return state === 'notImplemented'
-    ? 'Not implemented'
-    : state.charAt(0).toUpperCase() + state.slice(1);
-}
+const engineOutcomeLabels: Record<EngineOutcome, string> = {
+  clean: 'No matches',
+  detected: 'Match found',
+  partial: 'Partial coverage',
+  stale: 'Definitions outdated',
+  unavailable: 'Unavailable',
+  error: 'Check failed',
+};
 
 export function scanStatusLabel(status: ScanJobStatus): string {
   switch (status) {
@@ -90,15 +93,32 @@ export function ScanReportView({
       <div className="kv-list" style={{ marginBottom: 12 }}>
         <div className="kv-key">Finished</div>
         <div className="kv-val">{formatUnixTime(report.endedAtUnixSeconds)}</div>
-        <div className="kv-key">Engines</div>
-        <div className="kv-val">
-          ClamAV: {engineStateLabel(report.clamav)} · YARA-X: {engineStateLabel(report.yaraX)}
-        </div>
-        <div className="kv-key">Locations scanned</div>
+        <div className="kv-key">Requested locations</div>
         <div className="kv-val">
           {report.targets.length > 0 ? report.targets.join(', ') : 'None'}
         </div>
       </div>
+
+      <h3 className="section-heading">Engine coverage</h3>
+      <dl className="kv-list scan-engine-summary">
+        <dt className="kv-key">ClamAV</dt>
+        <dd className="kv-val">
+          <strong>{engineOutcomeLabels[report.clamav]}</strong>
+          <div className="muted-note">
+            {report.engineVersion ? `Version ${report.engineVersion}` : 'Version not recorded'}
+            {' · '}
+            {report.signatureVersion != null ? `Definitions #${report.signatureVersion}` : 'Definitions not recorded'}
+            {report.signatureBuiltAtUnixSeconds ? ` · Built ${formatUnixTime(report.signatureBuiltAtUnixSeconds)}` : ''}
+          </div>
+        </dd>
+        <dt className="kv-key">YARA-X</dt>
+        <dd className="kv-val">
+          <strong>{engineOutcomeLabels[report.yaraX]}</strong>
+          <div className="muted-note">
+            {report.yaraGeneration ? `Rule bundle ${report.yaraGeneration}` : 'Rule bundle not recorded'}
+          </div>
+        </dd>
+      </dl>
 
       {report.findings.length > 0 ? (
         <div className="table-wrap" style={{ marginTop: 12 }}>
@@ -117,7 +137,7 @@ export function ScanReportView({
                   <td>
                     <strong>{finding.signature}</strong>
                   </td>
-                  <td>{finding.engine === 'clamAv' ? 'Definitions' : 'Pattern rules'}</td>
+                  <td>{finding.engine === 'clamAv' ? 'ClamAV' : 'YARA-X'}</td>
                   <td>
                     <code>{finding.path}</code>
                   </td>
@@ -141,7 +161,7 @@ export function ScanReportView({
         <p className="muted-note">
           {report.verdict === 'clean'
             ? 'All covered files passed active checks with no matches.'
-            : 'Some files or checks could not complete; inspect items below before assuming clean state.'}
+            : 'No matches were recorded. Review engine coverage and any skipped items.'}
         </p>
       )}
 
