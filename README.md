@@ -1,112 +1,140 @@
+<p align="center">
+  <img src="docs/screenshots/banner.jpg" alt="ShieldPlus — Local-First Windows Security Suite" width="100%" />
+</p>
+
 <div align="center">
 
-# ShieldPlus
-
-**Local-first, open-source Windows 11 security suite built with Rust, Tauri v2, and React.**
+**An open-source, local-first Windows 10/11 antivirus & security suite built with Rust, Tauri v2, and React.**  
+Runs **alongside** Microsoft Defender and Windows Firewall — no account, no VPN, and no mandatory cloud uploads.
 
 [![Foundation CI](https://github.com/Adrian463588/ShieldPlus/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Adrian463588/ShieldPlus/actions/workflows/ci.yml)
 [![Release v0.1.0-alpha.7](https://img.shields.io/badge/release-v0.1.0--alpha.7-blue.svg)](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.7)
-[![Platform](https://img.shields.io/badge/platform-Windows%2011%20x64-0078D4.svg)](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.7)
+[![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4.svg)](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.7)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-green.svg)](LICENSE)
+
+[Download (`v0.1.0-alpha.7`)](#-download--quick-start) · [Menu Screenshots](#-menu-screenshots) · [Features](#-what-shieldplus-includes) · [FAQ](#-quick-faq) · [Build From Source](#-build-from-source)
 
 </div>
 
 ---
 
-## Download & Quick Start (`v0.1.0-alpha.7`)
+## Download & Quick Start
 
-Choose one of two ready-to-run downloads (Windows 10/11 x64 with Microsoft Edge WebView2 Runtime):
+Pick whichever package fits how you prefer to run Windows apps (requires Windows 10 or 11 x64):
 
-| Package | Best For | Direct Download |
+| Option | Who It Is For | Direct Link |
 |---|---|---|
-| **Windows Installer (`.exe`)** *(Recommended)* | Installs Start Menu / Desktop shortcuts and keeps data across updates | [**Download `ShieldPlus_0.1.0-alpha.7_x64-setup.exe`**](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.7/ShieldPlus_0.1.0-alpha.7_x64-setup.exe) |
-| **Portable Bundle (`.zip`)** *(Zero install)* | Extract to any folder and run directly without setup | [**Download `ShieldPlus_0.1.0-alpha.7_x64-portable.zip`**](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.7/ShieldPlus_0.1.0-alpha.7_x64-portable.zip) |
-| **Release Notes & SHA-256 Checksums** | Verify file integrity (`SHA256SUMS.txt` & SPDX SBOM) | [**View `v0.1.0-alpha.7` Release**](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.7) |
+| **Windows Installer (`.exe`)** *(Recommended)* | Installs Start Menu & Desktop shortcuts and preserves settings on future updates | [**Download `ShieldPlus_0.1.0-alpha.7_x64-setup.exe`**](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.7/ShieldPlus_0.1.0-alpha.7_x64-setup.exe) |
+| **Portable Bundle (`.zip`)** *(No install)* | Extract into any folder and double-click `shieldplus-desktop.exe` | [**Download `ShieldPlus_0.1.0-alpha.7_x64-portable.zip`**](https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.7/ShieldPlus_0.1.0-alpha.7_x64-portable.zip) |
+| **Release Checksums & Notes** | SHA-256 checksums (`SHA256SUMS.txt`) and SPDX software bill of materials | [**Open `v0.1.0-alpha.7` Release Page**](https://github.com/Adrian463588/ShieldPlus/releases/tag/v0.1.0-alpha.7) |
 
-### 3-Step Usage
-1. **Download & Launch**: Run `ShieldPlus_0.1.0-alpha.7_x64-setup.exe` (or extract the `.zip` and open `shieldplus-desktop.exe`).
-2. **Approve Administrator UAC**: Accept the Windows UAC prompt so ShieldPlus can inspect protected directories, Windows Firewall profiles/rules, and service diagnostics. *(Because alpha builds are unsigned pending EV Authenticode signing `E14-F05`, Windows SmartScreen may ask you to click **More info -> Run anyway**.)*
-3. **Start Scanning**: Built-in **YARA-X** rules work offline immediately — click **Quick scan**, **Full scan**, or **Custom scan** from Dashboard/Scan. Keep Microsoft Defender, UAC, Secure Boot, and Windows Firewall enabled (ShieldPlus works alongside them, never disables them).
+### Get Running in 3 Simple Steps
+1. **Download & Open**: Run `ShieldPlus_0.1.0-alpha.7_x64-setup.exe` (or extract the `.zip` and launch `shieldplus-desktop.exe`).
+   > **SmartScreen note:** Because pre-release alpha builds are currently unsigned pending EV Authenticode code signing (`E14-F05`), Windows SmartScreen may ask before running — choose **More info -> Run anyway** after verifying the file hash from `SHA256SUMS.txt`.
+2. **Approve Administrator UAC**: Click **Yes** on the Windows prompt so ShieldPlus can inspect protected system folders and manage Windows Firewall rules safely.
+3. **Click Quick Scan**: ShieldPlus ships with built-in **YARA-X** rules offline — no setup required. Leave Microsoft Defender, UAC, Secure Boot, and Windows Firewall enabled; ShieldPlus complements them rather than turning them off.
 
-### Optional Add-Ons (Auto-Detected When Installed)
-- **ClamAV / FreshClam**: Install [ClamAV](https://www.clamav.net/downloads) (or place binaries in `engines\clamav\`). ShieldPlus auto-detects `clamscan.exe`, `freshclam.exe`, and `freshclam.conf` database directories cleanly.
-- **Local AI Security Assistant (Ollama)**: Install [Ollama](https://ollama.com/) and pull a local model such as `ollama pull gemma4:e2b`. ShieldPlus connects only over loopback `127.0.0.1:11434`, prewarms the selected model in the background, and gates all security actions behind explicit user confirmation.
+### Optional Enhancements (Auto-Detected)
+- **ClamAV & FreshClam (Dual-Engine Scanning)**: If you install [ClamAV](https://www.clamav.net/downloads) (or place its binaries in `engines\clamav\`), ShieldPlus automatically detects `clamscan.exe`, `freshclam.exe`, and your signature database directory.
+- **Local AI Security Assistant (Ollama)**: If you install [Ollama](https://ollama.com/) and pull a local model (for example `ollama pull gemma4:e2b`), ShieldPlus connects locally over `127.0.0.1:11434`, warms the model in the background, and asks for your explicit confirmation before running any security action.
 
 ---
 
 ## Menu Screenshots
 
-Every view connects to the restricted local Rust backend service (`shieldplus-service.exe`) over a version-isolated Windows Named Pipe:
+Every view communicates with the local Rust protection service (`shieldplus-service.exe`) over a per-user Windows Named Pipe:
 
 <table>
   <tr>
-    <td width="50%">
-      <strong>1. Dashboard</strong> — Protection health summary, 1-click Quick / Full / Custom scans, and module status.<br/>
+    <td width="50%" valign="top">
+      <strong>1. Dashboard</strong><br/>
+      At-a-glance system status, 1-click Quick / Full / Custom scans, and active protection toggles.<br/><br/>
       <img src="docs/screenshots/01-dashboard.png" alt="ShieldPlus Dashboard" />
     </td>
-    <td width="50%">
-      <strong>2. Protection</strong> — User-space folder watcher, USB scanning, ransomware canary/baselines, schedules, and power profiles.<br/>
+    <td width="50%" valign="top">
+      <strong>2. Protection</strong><br/>
+      Real-time folder monitoring, USB drive scan rules, integrity baselines, schedules, and power profiles.<br/><br/>
       <img src="docs/screenshots/02-protection.png" alt="ShieldPlus Protection" />
     </td>
   </tr>
   <tr>
-    <td width="50%">
-      <strong>3. Scan (Quick / Full / Custom)</strong> — Up to 4 concurrent scans, Smart Cache, Quarantine, and Exclusions.<br/>
+    <td width="50%" valign="top">
+      <strong>3. Scan (Quick / Full / Custom)</strong><br/>
+      Run up to 4 scans concurrently with Smart Cache, live file counters, Quarantine, and Exclusions.<br/><br/>
       <img src="docs/screenshots/03-scan.png" alt="ShieldPlus Scan" />
     </td>
-    <td width="50%">
-      <strong>4. Update Center</strong> — 5-channel verification & updates (App, ClamAV engine, Virus definitions, YARA rules, Threat feed).<br/>
+    <td width="50%" valign="top">
+      <strong>4. Update Center</strong><br/>
+      5-channel updater verifying App version, ClamAV engine, virus definitions, YARA rules, and Threat Intel.<br/><br/>
       <img src="docs/screenshots/04-updates.png" alt="ShieldPlus Update Center" />
     </td>
   </tr>
   <tr>
-    <td width="50%">
-      <strong>5. Firewall & Web Protection</strong> — Scoped Windows Firewall profile/rule controls (`INetFwPolicy2`), live connections, and DNS sinkhole.<br/>
+    <td width="50%" valign="top">
+      <strong>5. Firewall & Web Protection</strong><br/>
+      Inspect Windows Firewall profiles (`Domain`, `Private`, `Public`), manage rules, view live connections, and configure DNS blocking.<br/><br/>
       <img src="docs/screenshots/05-firewall.png" alt="ShieldPlus Firewall" />
     </td>
-    <td width="50%">
-      <strong>6. Privacy</strong> — Windows camera & microphone permission history, browser extension status, CVE checks, and parental DNS policy.<br/>
+    <td width="50%" valign="top">
+      <strong>6. Privacy</strong><br/>
+      Audit which apps accessed your camera or microphone, check software CVE risks, and manage parental DNS rules.<br/><br/>
       <img src="docs/screenshots/06-privacy.png" alt="ShieldPlus Privacy" />
     </td>
   </tr>
   <tr>
-    <td width="50%">
-      <strong>7. Utilities</strong> — Temp/Recycle Bin cleanup, storage analyzer, hardware telemetry, startup manager, shredder, and Windows Updates.<br/>
+    <td width="50%" valign="top">
+      <strong>7. Utilities</strong><br/>
+      Clean temp files & Recycle Bin safely, analyze storage usage, check CPU/RAM/GPU metrics, manage startup items, and shred files.<br/><br/>
       <img src="docs/screenshots/07-utilities.png" alt="ShieldPlus Utilities" />
     </td>
-    <td width="50%">
-      <strong>8. Activity</strong> — Persisted security audit events, scan history archive, notifications, and path-redacted exports.<br/>
+    <td width="50%" valign="top">
+      <strong>8. Activity</strong><br/>
+      Browse security logs, past scan reports, alerts, and export path-redacted reports for troubleshooting.<br/><br/>
       <img src="docs/screenshots/08-activity.png" alt="ShieldPlus Activity" />
     </td>
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <strong>9. Settings & Local AI Assistant (Ollama)</strong> — Light/Dark themes, EN/ID UI localization, runtime diagnostics, and local AI copilot.<br/>
-      <img src="docs/screenshots/09-settings-assistant.png" alt="ShieldPlus Settings and AI Assistant" width="85%" />
+      <strong>9. Settings & Local AI Assistant (Ollama)</strong><br/>
+      Switch Light/Dark themes and English/Indonesian UI, view diagnostics, and ask the local Security Copilot to explain issues or prepare safe actions.<br/><br/>
+      <img src="docs/screenshots/09-settings-assistant.png" alt="ShieldPlus Settings and AI Assistant" width="88%" />
     </td>
   </tr>
 </table>
 
 ---
 
-## Core Capabilities
+## What ShieldPlus Includes
 
-- **Fast Multi-Engine Scanning**: Native **YARA-X** ruleset bundled offline + optional **ClamAV/FreshClam**, single-pass reparse-safe traversal, `15,000`-file ClamAV batching with live DB-load heartbeats, transactional SQLite Smart Cache, pause/resume/cancel, quarantine vault with conflict policies, and up to `4` concurrent scan jobs (`MAX_CONCURRENT_SCANS = 4`).
-- **Windows-Native Security Controls**: Direct Windows Firewall COM (`INetFwPolicy2`) profile/rule scoping (`Domain`, `Private`, `Public`, wildcard or executable rules, port/protocol filters, rollback), `ReadDirectoryChangesW` folder monitoring, removable drive scan policies, Authenticode + SHA-256 integrity baselines, canary folders, and bounded PE inspection.
-- **Privacy & System Utilities**: Camera/microphone usage audit, hosts/DNS blocklist sinkhole, Manifest V3 browser helper (`extensions/shieldplus-browser`), storage analyzer, hardware/DXGI metrics, reversible startup toggles, multi-pass shredder, and verified cleanup.
-- **Honest Limitations (`AGENTS.md` §3/§8)**: Binaries remain unsigned pending EV Authenticode signing (`E14-F05`), folder monitoring is user-space event-based rather than kernel minifilter blocking (`E06-F03` deferred), and elevated Windows controls rely on Administrator UAC.
+- **Fast Multi-Engine Scanning**: Built-in **YARA-X** ruleset + auto-detected **ClamAV/FreshClam**, reparse/symlink-safe single-pass traversal, `15,000`-file ClamAV batching with database-load heartbeats, transactional SQLite Smart Cache, pause/resume/cancel controls, encrypted quarantine vault, and up to **4 concurrent scan jobs**.
+- **Native Windows Controls**: Direct Windows Firewall COM (`INetFwPolicy2`) profile and rule management with rollback, `ReadDirectoryChangesW` folder watching, USB insertion alerts/scans, SHA-256 + Authenticode integrity baselines, and alert-only canary files.
+- **Privacy & PC Maintenance**: Camera/microphone permission timeline, hosts/DNS domain filter, optional Manifest V3 browser helper (`extensions/shieldplus-browser`), storage analyzer, hardware/DXGI metrics, reversible startup manager, multi-pass file shredder, and verified temp/Recycle Bin cleanup.
+- **Honest Transparency**: Reports `Unknown` / `Partial` / `Unsupported` accurately whenever files are locked, `>64 MiB`, or an optional engine is missing — never fakes `Clean`.
+
+---
+
+## Quick FAQ
+
+- **Do I need to turn off Microsoft Defender or Windows Firewall?**  
+  No. Keep both enabled — ShieldPlus is engineered to complement built-in Windows security rather than disable it.
+- **Why does Windows ask for Administrator permissions (`UAC`)?**  
+  Applying Windows Firewall rules (`INetFwPolicy2`), auditing protected directories, and reading system-wide diagnostics require Administrator privileges.
+- **Does ShieldPlus send my files or activity to the cloud?**  
+  No. YARA-X and ClamAV run locally, update checks use official GitHub Releases / FreshClam only when requested, and the AI Assistant talks strictly to local Ollama (`127.0.0.1:11434`) unless you opt in to Ollama Cloud chat.
+
+> **Current Alpha Boundaries:** Binaries remain unsigned pending EV Authenticode code signing (`E14-F05`), and real-time folder monitoring runs in user space rather than as a kernel minifilter driver (`E06-F03` deferred).
 
 ---
 
 ## Build From Source
 
-### Prerequisites
+### Requirements
 - Windows 10/11 x64 with Microsoft Edge WebView2 Runtime
 - Rust toolchain matching [`rust-toolchain.toml`](rust-toolchain.toml) (`x86_64-pc-windows-msvc`, `rustfmt`, `clippy`)
-- Visual Studio Build Tools (C++ workload + Windows SDK) & NSIS (auto-detected by Tauri CLI)
+- Visual Studio Build Tools (Desktop C++ workload + Windows SDK) & NSIS
 - Node.js 24 (`npm`)
 
-### Test & Package Locally
+### Test & Build Commands
 ```powershell
 npm --prefix apps/desktop ci
 cargo fmt --all -- --check
@@ -121,7 +149,7 @@ npm --prefix apps/desktop run test
 node .\scripts\generate-sbom.mjs target/release-evidence
 ```
 
-Build outputs are generated in:
+Outputs are created at:
 - `target\release\bundle\nsis\ShieldPlus_0.1.0-alpha.7_x64-setup.exe`
 - `target\release\bundle\portable\ShieldPlus_0.1.0-alpha.7_x64-portable.zip`
 - `target\release\shieldplus-desktop.exe` and `target\release\shieldplus-service.exe`
@@ -129,11 +157,8 @@ Build outputs are generated in:
 
 ---
 
-## Documentation & Security
+## Documentation & License
 
 - [Security Policy](SECURITY.md) · [Threat Model](docs/THREAT_MODEL.md) · [Architecture](docs/ARCHITECTURE.md)
 - [User Guide](docs/USER_GUIDE.md) · [Build & Release Guide](docs/RELEASE.md) · [Requirements Traceability](docs/REQUIREMENTS_TRACEABILITY.md)
-
-## License
-
-Licensed under [GNU GPL v3.0 or later](LICENSE). Third-party Rust crates, npm dependencies, and optional external engines retain their own licenses documented in generated SPDX / notice inventories (`scripts/generate-sbom.mjs`).
+- Licensed under [GNU GPL v3.0 or later](LICENSE). Third-party crates, npm packages, and optional engines retain their respective licenses (`scripts/generate-sbom.mjs`).
