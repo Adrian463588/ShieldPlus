@@ -22,7 +22,8 @@
     "windows": {
       "webviewInstallMode": { "type": "skip" },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows/sidecar-guard.nsh"
       }
     }
   }

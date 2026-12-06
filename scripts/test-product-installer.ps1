@@ -36,6 +36,10 @@ $profileHash = (Get-FileHash -LiteralPath $profileFixture).Hash
 function Invoke-SilentExe([string] $file, [switch] $Setup, [int] $ExpectedExit = 0) {
     $arguments = @('/S')
     if ($Setup) { $arguments += "/D=$installDir" }
+    elseif ($ExpectedExit) {
+        # A refusal leaves the uninstaller in place. Run it directly to capture its exit code.
+        $arguments += "_?=$installDir"
+    }
     Write-Host "Running $(Split-Path -Leaf $file) in silent mode."
     $process = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     if ($process.ExitCode -ne $ExpectedExit) {

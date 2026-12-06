@@ -27,3 +27,17 @@ The service SHALL use a unique harmless marker and SHALL preserve unrelated moni
 
 - **WHEN** the user disarms a marker or monitoring is disabled
 - **THEN** subsequent changes do not produce canary alerts.
+
+### Requirement: In-place setup preserves a running installation
+
+Setup and removal SHALL check the installed sidecar before replacing or deleting installed files. A running sidecar SHALL leave the installation and its data intact and return an actionable failure.
+
+#### Scenario: Previous sidecar is active
+
+- **WHEN** setup encounters the running sidecar in the selected installation directory
+- **THEN** it stops before changing installed files or registry version information and leaves the other process running.
+
+#### Scenario: Retry after stopping the sidecar
+
+- **WHEN** the sidecar has stopped and setup is retried
+- **THEN** installation or removal may proceed while the database, settings and model fixtures remain intact. The previous version can reopen the database after rollback.
