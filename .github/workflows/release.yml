@@ -34,6 +34,21 @@ jobs:
           & ./scripts/build-release.ps1 -EvidenceDirectory 'target/release-evidence' -ProductVersion $version
           node ./scripts/generate-sbom.mjs 'target/release-evidence' $version
           if ($LASTEXITCODE -ne 0) { throw 'SBOM generation failed.' }
+      - name: Verify Windows installer upgrade and rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseline = 'target/release-evidence/ShieldPlus_0.1.0-alpha.7_x64-setup.exe'
+          Invoke-WebRequest -Uri 'https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.7/ShieldPlus_0.1.0-alpha.7_x64-setup.exe' -OutFile $baseline
+          if ((Get-FileHash -LiteralPath $baseline).Hash -ne '0bf1c24ebde500be8911c916695e3c92e6b85e6c9860720558cc8718b897ee77') {
+            throw 'Published alpha.7 baseline installer hash mismatch.'
+          }
+          $version = (Get-Content -Raw -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+          $desktopHash = (Get-FileHash -LiteralPath 'target/release/shieldplus-desktop.exe').Hash
+          & ./scripts/test-product-installer.ps1 -BaselineInstaller $baseline `
+            -CandidateInstaller "target/release/bundle/nsis/ShieldPlus_${version}_x64-setup.exe" `
+            -BaselineDesktopHash '8692c52895d7c6f5e7f26b5e865e7e8ffe1314893c15351df3aa692a0a25f9a0' `
+            -CandidateDesktopHash $desktopHash -CandidateVersion $version
       - name: Publish pre-release assets
         if: startsWith(github.ref, 'refs/tags/v')
         env:

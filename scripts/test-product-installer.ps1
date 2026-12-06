@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string] $BaselineInstaller,
     [Parameter(Mandatory)][string] $CandidateInstaller,
     [Parameter(Mandatory)][string] $BaselineDesktopHash,
-    [Parameter(Mandatory)][string] $CandidateDesktopHash
+    [Parameter(Mandatory)][string] $CandidateDesktopHash,
+    [Parameter(Mandatory)][string] $CandidateVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -14,6 +15,9 @@ $baseline = (Resolve-Path -LiteralPath $BaselineInstaller).Path
 $candidate = (Resolve-Path -LiteralPath $CandidateInstaller).Path
 $installDir = Join-Path $env:LOCALAPPDATA 'ShieldPlus'
 $uninstaller = Join-Path $installDir 'uninstall.exe'
+$serviceExe = Join-Path $installDir 'shieldplus-service.exe'
+$database = Join-Path $installDir 'shieldplus.db'
+$baselineVersion = '0.1.0-alpha.7'
 $ollamaDir = Join-Path $env:USERPROFILE '.ollama'
 $appData = Join-Path $env:LOCALAPPDATA 'org.shieldplus.desktop'
 if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath $ollamaDir) -or (Test-Path -LiteralPath $appData)) {
@@ -29,12 +33,14 @@ $profileFixture = Join-Path $appData 'acceptance-sentinel.txt'
 Set-Content -LiteralPath $profileFixture -Value 'Disposable ShieldPlus profile fixture'
 $profileHash = (Get-FileHash -LiteralPath $profileFixture).Hash
 
-function Invoke-SilentExe([string] $file, [switch] $Setup) {
+function Invoke-SilentExe([string] $file, [switch] $Setup, [int] $ExpectedExit = 0) {
     $arguments = @('/S')
     if ($Setup) { $arguments += "/D=$installDir" }
     Write-Host "Running $(Split-Path -Leaf $file) in silent mode."
     $process = Start-Process -FilePath $file -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
-    if ($process.ExitCode -ne 0) { throw "$(Split-Path -Leaf $file) exited $($process.ExitCode)." }
+    if ($process.ExitCode -ne $ExpectedExit) {
+        throw "$(Split-Path -Leaf $file) exited $($process.ExitCode), expected $ExpectedExit."
+    }
 }
 
 function Assert-DataPreserved {
@@ -69,37 +75,93 @@ function Assert-Installed([string] $expectedHash, [string] $version) {
 }
 
 function Assert-Removed {
-    if ((Test-Path -LiteralPath $installDir) -and @(Get-ChildItem -LiteralPath $installDir -Recurse -File).Count) {
-        throw 'Installation files remain after uninstall.'
+    foreach ($relative in @('uninstall.exe', 'shieldplus-desktop.exe', 'shieldplus-service.exe', 'resources/rules/manifest.json', 'resources/feeds/manifest.json', 'extensions/shieldplus-browser/manifest.json')) {
+        if (Test-Path -LiteralPath (Join-Path $installDir $relative)) {
+            throw "Installed component $relative remains after uninstall."
+        }
     }
     Assert-DataPreserved
 }
 
+function Start-TestSidecar([string] $version) {
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $pipe = "ShieldPlusUser-$sid-v$($version -replace '[^A-Za-z0-9-]', '_')"
+    $process = Start-Process -FilePath $serviceExe -ArgumentList '--local-session' -WindowStyle Hidden -PassThru
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    try {
+        while ([DateTime]::UtcNow -lt $deadline -and !$process.HasExited) {
+            $client = [IO.Pipes.NamedPipeClientStream]::new('.', $pipe, [IO.Pipes.PipeDirection]::InOut)
+            try {
+                $client.Connect(250)
+                Write-Host "ShieldPlus $version sidecar accepted a connection."
+                return $process
+            }
+            catch [TimeoutException] {}
+            finally { $client.Dispose() }
+        }
+        throw "ShieldPlus $version sidecar did not start."
+    }
+    catch {
+        Stop-TestSidecar $process
+        throw
+    }
+}
+
+function Stop-TestSidecar([Diagnostics.Process] $process) {
+    if ($process -and !$process.HasExited) {
+        $process.Kill()
+        if (!$process.WaitForExit(10000)) { throw 'Test sidecar did not stop.' }
+    }
+}
+
 try {
     Invoke-SilentExe $baseline -Setup
-    Assert-Installed $BaselineDesktopHash '0.1.0-alpha.1'
-    Write-Host 'Sprint 7 baseline install verified.'
+    Assert-Installed $BaselineDesktopHash $baselineVersion
+    $service = Start-TestSidecar $baselineVersion
+    $baselineServiceHash = (Get-FileHash -LiteralPath $serviceExe).Hash
+    Invoke-SilentExe $candidate -Setup -ExpectedExit 3
+    if ($service.HasExited -or (Get-FileHash -LiteralPath $serviceExe).Hash -ne $baselineServiceHash) {
+        throw 'Rejected upgrade stopped or replaced the baseline sidecar.'
+    }
+    Assert-Installed $BaselineDesktopHash $baselineVersion
+    Stop-TestSidecar $service
+    $databaseHash = (Get-FileHash -LiteralPath $database).Hash
 
     Invoke-SilentExe $candidate -Setup
-    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.8'
-    Write-Host 'In-place candidate upgrade verified.'
+    Assert-Installed $CandidateDesktopHash $CandidateVersion
+    if ((Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
+        throw 'Upgrade changed the existing database before service startup.'
+    }
+    $service = Start-TestSidecar $CandidateVersion
+    Invoke-SilentExe $uninstaller -ExpectedExit 3
+    if ($service.HasExited) { throw 'Rejected uninstall stopped the candidate sidecar.' }
+    Assert-Installed $CandidateDesktopHash $CandidateVersion
+    Stop-TestSidecar $service
+    $databaseHash = (Get-FileHash -LiteralPath $database).Hash
+    Write-Host 'Candidate upgrade and live-service removal guard verified.'
 
     Invoke-SilentExe $uninstaller
     Assert-Removed
     Invoke-SilentExe $baseline -Setup
-    Assert-Installed $BaselineDesktopHash '0.1.0-alpha.1'
-    Write-Host 'Rollback by uninstalling candidate and reinstalling Sprint 7 verified.'
+    Assert-Installed $BaselineDesktopHash $baselineVersion
+    if ((Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
+        throw 'Uninstall or rollback changed the existing database.'
+    }
+    $service = Start-TestSidecar $baselineVersion
+    Stop-TestSidecar $service
+    Write-Host 'Rollback to alpha.7 and database preservation verified.'
 
     Invoke-SilentExe $uninstaller
     Assert-Removed
     Invoke-SilentExe $candidate -Setup
-    Assert-Installed $CandidateDesktopHash '0.1.0-alpha.8'
+    Assert-Installed $CandidateDesktopHash $CandidateVersion
     Write-Host 'Clean candidate install verified.'
     Invoke-SilentExe $uninstaller
     Assert-Removed
     Write-Host 'Candidate uninstall verified. ShieldPlus and Ollama data fixtures preserved throughout.'
 }
 finally {
+    Stop-TestSidecar $service
     if (Test-Path -LiteralPath $uninstaller -PathType Leaf) {
         Invoke-SilentExe $uninstaller
     }
