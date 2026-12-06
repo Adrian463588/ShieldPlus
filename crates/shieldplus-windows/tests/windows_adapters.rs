@@ -290,3 +290,60 @@ fn sprint15_firewall_path_existence_and_access_denied_detection() {
     ));
     assert!(!is_windows_access_denied_error("Invalid local port 'abc'"));
 }
+
+#[test]
+fn s13r_f06_static_pe_matrix_handles_signed_unsigned_packed_and_corrupt_safely() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // 1. Valid synthetic unsigned 64-bit PE with `.text` and packed `UPX0` sections
+    let mut synthetic_pe = vec![0_u8; 0x148 + 80];
+    synthetic_pe[0..2].copy_from_slice(b"MZ");
+    synthetic_pe[0x3C..0x40].copy_from_slice(&0x40_u32.to_le_bytes());
+    synthetic_pe[0x40..0x44].copy_from_slice(&0x0000_4550_u32.to_le_bytes());
+    synthetic_pe[0x44..0x46].copy_from_slice(&0x8664_u16.to_le_bytes());
+    synthetic_pe[0x46..0x48].copy_from_slice(&2_u16.to_le_bytes());
+    synthetic_pe[0x48..0x4C].copy_from_slice(&1_764_000_000_u32.to_le_bytes());
+    synthetic_pe[0x54..0x56].copy_from_slice(&240_u16.to_le_bytes());
+    synthetic_pe[0x58..0x5A].copy_from_slice(&0x020B_u16.to_le_bytes());
+    synthetic_pe[0x58 + 68..0x58 + 70].copy_from_slice(&3_u16.to_le_bytes());
+    synthetic_pe[0x148..0x14D].copy_from_slice(b".text");
+    synthetic_pe[0x148 + 40..0x148 + 44].copy_from_slice(b"UPX0");
+
+    let unsigned_path = dir.path().join("synthetic_packed.exe");
+    std::fs::write(&unsigned_path, &synthetic_pe).expect("write synthetic PE");
+    let unsigned_info = inspect_pe_and_trust(&unsigned_path, "bb".repeat(32));
+    assert!(unsigned_info.is_pe);
+    assert!(unsigned_info.is_64_bit);
+    assert_eq!(unsigned_info.section_count, 2);
+    assert_eq!(unsigned_info.section_names, vec![".text", "UPX0"]);
+    assert_eq!(
+        unsigned_info.signature_status,
+        SignatureTrustStatus::Unsigned
+    );
+    assert!(
+        unsigned_info.warnings.iter().any(|w| w.contains("UPX0")),
+        "expected packed section warning, got {:?}",
+        unsigned_info.warnings
+    );
+    assert!(unsigned_info.error.is_none());
+
+    // 2. Out-of-bounds e_lfanew must fail closed without panicking
+    let mut oob_pe = vec![0_u8; 128];
+    oob_pe[0..2].copy_from_slice(b"MZ");
+    oob_pe[0x3C..0x40].copy_from_slice(&0x7FFF_FFFF_u32.to_le_bytes());
+    let oob_path = dir.path().join("oob.exe");
+    std::fs::write(&oob_path, &oob_pe).expect("write oob PE");
+    let oob_info = inspect_pe_and_trust(&oob_path, "cc".repeat(32));
+    assert!(!oob_info.is_pe);
+    assert!(oob_info.error.is_none());
+
+    // 3. Truncated section table with absurd section count stays bounded (<= 64)
+    let mut flood_pe = synthetic_pe;
+    flood_pe[0x46..0x48].copy_from_slice(&u16::MAX.to_le_bytes());
+    let flood_path = dir.path().join("truncated_sections.exe");
+    std::fs::write(&flood_path, &flood_pe).expect("write flood PE");
+    let flood_info = inspect_pe_and_trust(&flood_path, "dd".repeat(32));
+    assert!(flood_info.is_pe);
+    assert!(flood_info.section_names.len() <= 64);
+    assert!(flood_info.error.is_none());
+}

@@ -41,12 +41,14 @@ fn test_signing_key() -> (SigningKey, String) {
     (signing_key, pub_hex)
 }
 
-fn build_signed_zip(
+#[allow(clippy::too_many_arguments)]
+fn build_signed_zip_with_expiry(
     dir: &std::path::Path,
     name: &str,
     signing_key: &SigningKey,
     channel: UpdateChannel,
     generation: u64,
+    expires_at_unix_seconds: Option<i64>,
     files: &[(&str, &[u8])],
     extra_zip_entry: Option<(&str, &[u8])>,
 ) -> PathBuf {
@@ -71,6 +73,7 @@ fn build_signed_zip(
         generation,
         version: format!("2026.12.01-{generation}"),
         built_at_unix_seconds: 1_764_589_700,
+        expires_at_unix_seconds,
         files: digests,
         signature_hex: String::new(),
     };
@@ -90,6 +93,27 @@ fn build_signed_zip(
 
     zip.finish().expect("finish zip");
     zip_path
+}
+
+fn build_signed_zip(
+    dir: &std::path::Path,
+    name: &str,
+    signing_key: &SigningKey,
+    channel: UpdateChannel,
+    generation: u64,
+    files: &[(&str, &[u8])],
+    extra_zip_entry: Option<(&str, &[u8])>,
+) -> PathBuf {
+    build_signed_zip_with_expiry(
+        dir,
+        name,
+        signing_key,
+        channel,
+        generation,
+        None,
+        files,
+        extra_zip_entry,
+    )
 }
 
 #[test]
@@ -676,4 +700,258 @@ fn partial_scan_caches_verified_clean_files_and_batches_clamav_above_5000() {
     assert_eq!(report2.skipped_files, 1);
     assert_eq!(report2.cached_files, 8);
     assert_eq!(report2.files_analyzed, 0);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn s13r_f04_feed_lifecycle_rejects_expired_tampered_corrupt_and_preserves_active_generation() {
+    let dir = TempDir::new().expect("tempdir");
+    let store = Storage::open_in_memory().expect("store");
+    let updater = UpdateManager::new(dir.path()).expect("updater");
+    updater
+        .bootstrap_bundled_resources(&repo_resources_dir(), &store)
+        .expect("bootstrap succeeds");
+
+    let (sk, pub_hex) = test_signing_key();
+    let wrong_sk = SigningKey::from_bytes((&[0x99_u8; 32]).into()).expect("wrong key");
+    let verifier = BundleVerifier::with_verifying_key_hex(&pub_hex).expect("verifier");
+
+    // 1. Untrusted signing key must be rejected while active bundled gen 1 stays intact.
+    let bad_sig_zip = build_signed_zip(
+        dir.path(),
+        "wrong-sig.zip",
+        &wrong_sk,
+        UpdateChannel::YaraRules,
+        2,
+        &[("custom.yar", br"rule BadSig { condition: true }")],
+        None,
+    );
+    assert!(matches!(
+        updater.import_offline_bundle(
+            &store,
+            &bad_sig_zip,
+            Some(UpdateChannel::YaraRules),
+            &verifier
+        ),
+        Err(UpdateError::Bundle(BundleError::InvalidSignature(_)))
+    ));
+
+    // 2. Validly signed but expired bundle must be rejected cleanly.
+    let expired_zip = build_signed_zip_with_expiry(
+        dir.path(),
+        "expired.zip",
+        &sk,
+        UpdateChannel::YaraRules,
+        2,
+        Some(1_000),
+        &[("custom.yar", br"rule ExpiredRule { condition: true }")],
+        None,
+    );
+    assert!(matches!(
+        updater.import_offline_bundle(
+            &store,
+            &expired_zip,
+            Some(UpdateChannel::YaraRules),
+            &verifier
+        ),
+        Err(UpdateError::Bundle(BundleError::Expired {
+            expired_at: 1_000,
+            ..
+        }))
+    ));
+
+    // 3. Validly signed YARA bundle containing invalid YARA syntax fails staging validation.
+    let broken_yar_zip = build_signed_zip(
+        dir.path(),
+        "broken-yar.zip",
+        &sk,
+        UpdateChannel::YaraRules,
+        2,
+        &[(
+            "broken.yar",
+            br"rule Broken_Rule { condition: invalid_identifier }",
+        )],
+        None,
+    );
+    assert!(matches!(
+        updater.import_offline_bundle(
+            &store,
+            &broken_yar_zip,
+            Some(UpdateChannel::YaraRules),
+            &verifier
+        ),
+        Err(UpdateError::InvalidPayload(_))
+    ));
+
+    // 4. Validly signed ThreatFeed bundle containing corrupt JSON fails validation without losing active feed.
+    let corrupt_feed_zip = build_signed_zip(
+        dir.path(),
+        "corrupt-feed.zip",
+        &sk,
+        UpdateChannel::ThreatFeed,
+        2,
+        &[("threat-domains.json", br"{not valid json")],
+        None,
+    );
+    assert!(matches!(
+        updater.import_offline_bundle(
+            &store,
+            &corrupt_feed_zip,
+            Some(UpdateChannel::ThreatFeed),
+            &verifier
+        ),
+        Err(UpdateError::InvalidPayload(_))
+    ));
+    let active_feed = updater
+        .load_active_threat_feed(&store)
+        .expect("active feed readable")
+        .expect("active gen 1 preserved");
+    assert_ne!(active_feed.domains.len(), 0);
+
+    // 5. Simulate interrupted staging dir, activate valid gen 2, and roll back cleanly to gen 1.
+    let stale_staging = dir.path().join("definitions").join("staging-interrupted");
+    fs::create_dir_all(&stale_staging).expect("stale staging");
+    fs::write(stale_staging.join("partial.yar"), b"incomplete").expect("write stale");
+
+    let valid_v2_zip = build_signed_zip(
+        dir.path(),
+        "valid-yara-v2.zip",
+        &sk,
+        UpdateChannel::YaraRules,
+        2,
+        &[(
+            "custom.yar",
+            br#"rule Valid_Gen2 { strings: $a = "GEN2-MARKER" condition: $a }"#,
+        )],
+        None,
+    );
+    let gen2 = updater
+        .import_offline_bundle(
+            &store,
+            &valid_v2_zip,
+            Some(UpdateChannel::YaraRules),
+            &verifier,
+        )
+        .expect("valid gen 2 activates");
+    assert_eq!(gen2.signature_version, Some(2));
+
+    let (yara2, gen2_id) = updater
+        .load_active_yara(&store)
+        .expect("load gen 2")
+        .expect("gen 2 active");
+    assert_eq!(gen2_id, "yaraRules-2");
+    assert_eq!(
+        yara2.scan_bytes(b"GEN2-MARKER").expect("scan"),
+        vec!["Valid_Gen2"]
+    );
+
+    let rolled = updater
+        .rollback_channel(&store, UpdateChannel::YaraRules)
+        .expect("rollback preserves working gen 1");
+    assert_eq!(rolled.signature_version, Some(1));
+    let (_yara1, gen1_id) = updater
+        .load_active_yara(&store)
+        .expect("load gen 1")
+        .expect("gen 1 active");
+    assert_eq!(gen1_id, "yaraRules-1");
+}
+
+#[test]
+fn s13r_f08_quarantine_rejects_vault_tamper_and_recovers_interrupted_journals() {
+    use shieldplus_contracts::scan::QuarantineItem;
+
+    let dir = TempDir::new().expect("tempdir");
+    let store = Storage::open_in_memory().expect("store");
+    let qm = QuarantineManager::new(dir.path().join("vault")).expect("vault");
+
+    let target = dir.path().join("sample-threat.txt");
+    fs::write(&target, b"SHIELDPLUS-VAULT-INTEGRITY-FIXTURE").expect("write fixture");
+    let item = qm
+        .quarantine_file(&store, &target, ScanEngine::YaraX, "TestRule")
+        .expect("quarantine succeeds");
+    assert!(!target.exists());
+
+    // Tamper 1 payload byte inside the vault -> restore must fail integrity check without recreating target.
+    let vault_path = qm.vault_file_path(&item.vault_id);
+    let original_vault = fs::read(&vault_path).expect("read vault");
+    let mut tampered = original_vault.clone();
+    let last_idx = tampered.len() - 1;
+    tampered[last_idx] ^= 0x01;
+    fs::write(&vault_path, &tampered).expect("write tampered payload");
+    assert!(matches!(
+        qm.restore_item(&store, &item.id, RestoreConflictPolicy::FailIfExists),
+        Err(QuarantineError::VaultCorrupted(_))
+    ));
+    assert!(!target.exists());
+
+    // Corrupt magic header -> restore rejected cleanly.
+    let mut bad_magic = original_vault;
+    bad_magic[0] = b'X';
+    fs::write(&vault_path, &bad_magic).expect("write bad magic");
+    assert!(matches!(
+        qm.restore_item(&store, &item.id, RestoreConflictPolicy::FailIfExists),
+        Err(QuarantineError::VaultCorrupted(_))
+    ));
+    assert_eq!(
+        store.list_quarantine().expect("list")[0].state,
+        QuarantineState::Isolated
+    );
+
+    // Crash recovery A: vault finalized & original deleted before commit -> becomes Isolated.
+    let orphan_source = dir.path().join("already-moved.txt");
+    let pending_a = QuarantineItem {
+        id: "q-pending-a".to_owned(),
+        vault_id: "vault-pending-a".to_owned(),
+        original_path: orphan_source.to_string_lossy().into_owned(),
+        sha256: "aa".repeat(32),
+        size_bytes: 12,
+        engine: ScanEngine::YaraX,
+        signature: "CrashRuleA".to_owned(),
+        state: QuarantineState::Pending,
+        created_at_unix_seconds: 100,
+        restored_at_unix_seconds: None,
+    };
+    let _ja = store
+        .begin_quarantine_pending(&pending_a)
+        .expect("begin journal a");
+    fs::write(qm.vault_file_path(&pending_a.vault_id), b"SPVAULT1dummy")
+        .expect("write moved vault");
+
+    // Crash recovery B: original still exists while interrupted journal + vault remain -> original preserved, vault removed.
+    let surviving_source = dir.path().join("still-present.txt");
+    fs::write(&surviving_source, b"untouched source").expect("write surviving source");
+    let pending_b = QuarantineItem {
+        id: "q-pending-b".to_owned(),
+        vault_id: "vault-pending-b".to_owned(),
+        original_path: surviving_source.to_string_lossy().into_owned(),
+        sha256: "bb".repeat(32),
+        size_bytes: 16,
+        engine: ScanEngine::YaraX,
+        signature: "CrashRuleB".to_owned(),
+        state: QuarantineState::Pending,
+        created_at_unix_seconds: 101,
+        restored_at_unix_seconds: None,
+    };
+    let _jb = store
+        .begin_quarantine_pending(&pending_b)
+        .expect("begin journal b");
+    fs::write(qm.vault_file_path(&pending_b.vault_id), b"orphan vault")
+        .expect("write orphan vault");
+
+    let recovered = qm
+        .recover_pending_journals(&store)
+        .expect("recover journals");
+    assert_eq!(recovered, 2);
+    assert_eq!(store.pending_quarantine_journals().expect("none").len(), 0);
+    assert!(surviving_source.is_file());
+    assert!(!qm.vault_file_path(&pending_b.vault_id).exists());
+    let items = store.list_quarantine().expect("list items");
+    assert_eq!(
+        items
+            .iter()
+            .find(|entry| entry.id == "q-pending-a")
+            .expect("item a")
+            .state,
+        QuarantineState::Isolated
+    );
 }

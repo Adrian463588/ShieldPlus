@@ -1061,3 +1061,113 @@ fn sprint15_firewall_invalid_path_returns_invalid_input_and_not_unauthorized() {
     assert_eq!(profile_err.code, ApiErrorCode::Unauthorized);
     host.shutdown();
 }
+
+#[test]
+fn s13r_f05_f06_f08_incident_timeline_rebaseline_missing_attribution_and_network_metadata() {
+    use shieldplus_contracts::security_intel::IntegrityBaselineStatus;
+
+    let data_dir = TempDir::new().expect("data dir");
+    let work_dir = TempDir::new().expect("work dir");
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+    let send = |op| call_pipe_operation(&pipe, Duration::from_secs(3), op).expect("pipe reply");
+
+    let target = work_dir.path().join("watched_config.json");
+    fs::write(&target, br#"{"policy":"v1"}"#).expect("write v1 baseline fixture");
+    let target_str = target.to_string_lossy().into_owned();
+
+    // 1. Approve initial baseline -> Healthy
+    let ServiceReply::IntegrityBaselines(initial) =
+        send(ServiceOperation::ApproveIntegrityBaseline {
+            path: target_str.clone(),
+        })
+    else {
+        panic!("expected IntegrityBaselines");
+    };
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].status, IntegrityBaselineStatus::Healthy);
+
+    // 2. Modify file -> ModifiedHash + correlated finding + alert with unknown/None PID attribution
+    fs::write(&target, br#"{"policy":"v2"}"#).expect("modify baseline fixture");
+    let ServiceReply::IntegrityBaselines(drifted) = send(ServiceOperation::CheckIntegrityBaselines)
+    else {
+        panic!("expected IntegrityBaselines");
+    };
+    assert_eq!(drifted[0].status, IntegrityBaselineStatus::ModifiedHash);
+
+    let ServiceReply::ProtectionOverview(prot) = send(ServiceOperation::GetProtectionOverview)
+    else {
+        panic!("expected ProtectionOverview");
+    };
+    let drift_alert = prot
+        .behavioral_alerts
+        .iter()
+        .find(|a| a.target_path.as_deref() == Some(target_str.as_str()))
+        .expect("expected integrity drift alert");
+    assert!(
+        drift_alert.process_id.is_none(),
+        "missing process attribution must stay None instead of fabricating PID"
+    );
+
+    let ServiceReply::AdvancedSecurityOverview(adv) =
+        send(ServiceOperation::GetAdvancedSecurityOverview)
+    else {
+        panic!("expected AdvancedSecurityOverview");
+    };
+    assert!(
+        adv.correlated_threats
+            .iter()
+            .any(|t| t.engines.iter().any(|e| e == "integrityBaseline"))
+    );
+
+    // 3. Explicit user rebaseline returns entry to Healthy and logs integrity timeline events
+    let ServiceReply::IntegrityBaselines(rebaselined) =
+        send(ServiceOperation::ApproveIntegrityBaseline {
+            path: target_str.clone(),
+        })
+    else {
+        panic!("expected rebaselined list");
+    };
+    assert_eq!(rebaselined[0].status, IntegrityBaselineStatus::Healthy);
+
+    // 4. Delete target -> Missing state recorded
+    fs::remove_file(&target).expect("remove baseline target");
+    let ServiceReply::IntegrityBaselines(missing) = send(ServiceOperation::CheckIntegrityBaselines)
+    else {
+        panic!("expected missing status");
+    };
+    assert_eq!(missing[0].status, IntegrityBaselineStatus::Missing);
+
+    // 5. Activity timeline & monitoring reconciliation + metadata-only network visibility
+    let ServiceReply::MaybeScanProgress(Some(reconcile_job)) =
+        send(ServiceOperation::TriggerMonitoringReconcile)
+    else {
+        panic!("expected monitoring reconcile scan progress reply");
+    };
+    let _ = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::CancelScan {
+            job_id: reconcile_job.job_id,
+        },
+    );
+    let ServiceReply::ActivityPage(integrity_events) = send(ServiceOperation::ListActivityEvents {
+        category: Some("integrity".to_owned()),
+        page: 0,
+    }) else {
+        panic!("expected ActivityPage");
+    };
+    assert!(
+        integrity_events.entries.len() >= 3,
+        "expected approve, drift, rebaseline/missing audit events in timeline"
+    );
+
+    let ServiceReply::NetworkOverview(net) = send(ServiceOperation::GetNetworkOverview) else {
+        panic!("expected NetworkOverview");
+    };
+    assert_eq!(net.profiles.len(), 3);
+    assert_eq!(net.rules, []);
+
+    host.shutdown();
+}
