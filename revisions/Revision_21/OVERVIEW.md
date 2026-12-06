@@ -4,4 +4,4 @@
 
 The published alpha.7 sidecar is a detached process. When it stays active, the previous NSIS setup can start overwriting installed files before checking the sidecar executable. The candidate checks the executable before copying or removing files. It also checks the registered installation when opening the interactive wizard because Tauri can offer to uninstall the previous version before copying new files.
 
-[Plan](PLAN.md) · [Changes](CHANGELOG.md) · [Toolchain](TOOLCHAIN.md) · [Acceptance](ACCEPTANCE.md) · [Handoff](HANDOFF.md)
+[Plan](PLAN.md) · [Changes](CHANGELOG.md) · [Toolchain](TOOLCHAIN.md) · [Acceptance](ACCEPTANCE.md) · [Release evidence](RELEASE_EVIDENCE.md) · [Handoff](HANDOFF.md)

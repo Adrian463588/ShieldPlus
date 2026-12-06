@@ -6,6 +6,8 @@ The checkout builds `0.1.0-alpha.8`. The current public alpha is `0.1.0-alpha.7`
 
 Before updating or removing ShieldPlus, let current scans finish and exit the desktop app. Setup checks whether the installed background service is still running. If it is, stop the local ShieldPlus service or restart Windows, then retry setup before opening ShieldPlus. Silent setup or removal returns exit code 3 when this check blocks the operation.
 
+The installed and portable apps share the local service profile. When switching between versions, finish scans and stop the previous version's background service before starting the other package.
+
 Run from the repository root on Windows x64 (`pwsh` or Windows PowerShell 5.1):
 
 ```powershell

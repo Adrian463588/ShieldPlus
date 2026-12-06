@@ -20,7 +20,7 @@ Runs **alongside** Microsoft Defender and Windows Firewall — no account, no VP
 
 ## Download & Quick Start
 
-The published download is `v0.1.0-alpha.7`. The `0.1.0-alpha.8` candidate adds engine details to scan reports, safer canary alerts, feed expiration checks, Activity `canary`/`integrity` timeline filters, grounded AI evidence summaries, and an installer guard for an active background service. See [Sprint 13 acceptance](revisions/Revision_20/ACCEPTANCE.md) and [candidate release checks](revisions/Revision_21/ACCEPTANCE.md).
+The public download is `v0.1.0-alpha.7`. The `0.1.0-alpha.8` candidate adds scan engine details, safer canary alerts, feed expiration checks, and a safeguard for upgrades while the background service is active. [Candidate changelog](CHANGELOG.md) · [Release checks](revisions/Revision_21/ACCEPTANCE.md).
 
 Pick whichever package fits how you prefer to run Windows apps (requires Windows 10 or 11 x64):
 
