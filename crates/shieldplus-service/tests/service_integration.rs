@@ -5,7 +5,7 @@ use std::{
     fs,
     path::PathBuf,
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use shieldplus_contracts::{
@@ -340,25 +340,42 @@ fn monitoring_burst_schedules_privacy_utilities_and_settings_work_via_pipe() {
     };
     assert_eq!(s1.revision, 2);
 
+    let read_protection = || {
+        let ServiceReply::ProtectionOverview(overview) = call_pipe_operation(
+            &pipe,
+            Duration::from_secs(3),
+            ServiceOperation::GetProtectionOverview,
+        )
+        .expect("protection overview") else {
+            panic!("expected ProtectionOverview");
+        };
+        overview
+    };
     apply_monitoring_state(&host.ctx, true, vec![watch_dir.path().to_path_buf()]);
-    thread::sleep(Duration::from_millis(150));
+    let readiness_probe = watch_dir.path().join("watcher-ready.txt");
+    let readiness_deadline = Instant::now() + Duration::from_secs(10);
+    while read_protection().monitoring.processed_events == 0 {
+        assert!(
+            Instant::now() < readiness_deadline,
+            "Windows watcher did not process the readiness probe"
+        );
+        fs::write(&readiness_probe, "watcher readiness fixture").expect("write readiness probe");
+        thread::sleep(Duration::from_millis(100));
+    }
 
     // Create 18 distinct rapid modifications to trigger user-mode burst heuristic
     for i in 0..18 {
         let p = watch_dir.path().join(format!("doc-{i}.locked"));
         fs::write(&p, format!("burst-{i}")).expect("write burst");
     }
-    thread::sleep(Duration::from_millis(650));
-
-    let ServiceReply::ProtectionOverview(prot) = call_pipe_operation(
-        &pipe,
-        Duration::from_secs(3),
-        ServiceOperation::GetProtectionOverview,
-    )
-    .expect("protection overview") else {
-        panic!("expected ProtectionOverview");
-    };
-    assert_ne!(prot.behavioral_alerts.len(), 0);
+    let alert_deadline = Instant::now() + Duration::from_secs(10);
+    while read_protection().behavioral_alerts.is_empty() {
+        assert!(
+            Instant::now() < alert_deadline,
+            "Windows file burst did not produce a behavioral alert"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
 
     let sched = ScanSchedule {
         id: "sched-due".to_owned(),
