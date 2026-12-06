@@ -41,3 +41,17 @@ Setup and removal SHALL check the installed sidecar before replacing or deleting
 
 - **WHEN** the sidecar has stopped and setup is retried
 - **THEN** installation or removal may proceed while the database, settings and model fixtures remain intact. The previous version can reopen the database after rollback.
+
+### Requirement: The assistant separates scan history from scan actions
+
+The assistant SHALL use a read-only report request when the user references the last quick, full, or custom scan. Explicit cancellation SHALL retain the existing confirmation flow. Canary summaries SHALL use recorded state and SHALL keep legacy local paths in Activity.
+
+#### Scenario: A latest-scan request names a scan type
+
+- **WHEN** the user asks for threats from the last quick scan or a report from the last full scan
+- **THEN** the assistant looks up the existing report without proposing a new scan.
+
+#### Scenario: A legacy canary alert stores a full path
+
+- **WHEN** the assistant summarizes a previously recorded alpha.7 canary alert
+- **THEN** it reports the recorded change and current canary state without copying the file path to the assistant output.

@@ -543,11 +543,17 @@ fn latest_scan_requests_take_priority_over_generic_incident_keywords() {
     for prompt in [
         "Show threats from the last scan",
         "Tampilkan ancaman dari hasil pindai terakhir",
+        "Show threats from the last quick scan",
+        "Show the last full scan report",
+        "Tampilkan ancaman dari hasil pindai cepat terakhir",
     ] {
         let proposal = classify_deterministic_intent(prompt, None).expect("known scan report");
         assert_eq!(proposal.kind, AssistantActionKind::GetLastScan);
         assert!(!proposal.requires_confirmation);
     }
+    let cancel = classify_deterministic_intent("Cancel the last quick scan", None)
+        .expect("explicit cancellation");
+    assert_eq!(cancel.kind, AssistantActionKind::CancelActiveScan);
 }
 
 #[test]
@@ -604,7 +610,10 @@ fn s13r_f11_grounded_evidence_explanation_and_no_authority_expansion() {
                 canary_files: vec![r"C:\Fixture\Canary\.shieldplus_canary_1.txt".to_owned()],
                 status: CanaryStatus::TriggeredAlert,
                 last_event_unix_seconds: Some(250),
-                last_event_detail: Some("Windows reported a change to the marker.".to_owned()),
+                last_event_detail: Some(
+                    r"Synthetic canary decoy touched: C:\Fixture\Canary\legacy-marker.txt"
+                        .to_owned(),
+                ),
             },
             correlated_threats: vec![CorrelatedThreatRecord {
                 id: "corr-99".to_owned(),
@@ -630,7 +639,7 @@ fn s13r_f11_grounded_evidence_explanation_and_no_authority_expansion() {
     assert!(!adv_summary.contains(r"C:\Fixture\"));
     assert!(adv_summary.contains("[corr-99]"));
     assert!(adv_summary.contains("clamAv+yaraX+canaryDecoy"));
-    assert!(adv_summary.contains("Windows reported a change to the marker."));
+    assert!(adv_summary.contains("A marker change was recorded"));
 
     let scan_summary = crate::assistant::format_action_reply_summary(
         AssistantActionKind::GetLastScan,

@@ -174,6 +174,20 @@ pub fn classify_deterministic_intent(
         .or_else(|| classify_query_intent(message, &lower, lang))
 }
 
+fn refers_to_latest_scan(lower: &str) -> bool {
+    [
+        "last scan",
+        "last quick scan",
+        "last full scan",
+        "last custom scan",
+        "hasil scan",
+        "hasil pindai",
+        "hasil pemindaian",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
 fn classify_mutating_intent(
     raw: &str,
     lower: &str,
@@ -190,6 +204,9 @@ fn classify_mutating_intent(
                 "Batalkan pemindaian yang sedang berjalan",
             ),
         ));
+    }
+    if refers_to_latest_scan(lower) {
+        return None;
     }
     if lower.contains("quick scan")
         || lower.contains("pindai cepat")
@@ -380,8 +397,7 @@ fn classify_query_intent(
             ),
         ));
     }
-    if lower.contains("last scan") || lower.contains("hasil scan") || lower.contains("hasil pindai")
-    {
+    if refers_to_latest_scan(lower) {
         return Some(make_proposal(
             AssistantActionKind::GetLastScan,
             msg(
@@ -734,9 +750,13 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                     drifted.join("; ")
                 )
             };
-            let canary_note = match &ov.canary.last_event_detail {
-                Some(detail) => format!("Canary {:?} ({detail})", ov.canary.status),
-                None => format!("Canary {:?}", ov.canary.status),
+            let canary_note = if ov.canary.last_event_unix_seconds.is_some() {
+                format!(
+                    "Canary {:?} · A marker change was recorded",
+                    ov.canary.status
+                )
+            } else {
+                format!("Canary {:?}", ov.canary.status)
             };
             let threat_note = if ov.correlated_threats.is_empty() {
                 "No correlated threats recorded".to_owned()
