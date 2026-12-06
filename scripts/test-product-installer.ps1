@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string] $BaselineInstaller,
     [Parameter(Mandatory)][string] $CandidateInstaller,
     [Parameter(Mandatory)][string] $BaselineDesktopHash,
-    [Parameter(Mandatory)][string] $CandidateDesktopHash,
+    [Parameter(Mandatory)][string] $BaselineServiceHash,
+    [Parameter(Mandatory)][string] $CandidateServiceHash,
     [Parameter(Mandatory)][string] $CandidateVersion
 )
 
@@ -56,15 +57,19 @@ function Assert-DataPreserved {
     }
 }
 
-function Assert-Installed([string] $expectedHash, [string] $version) {
+function Assert-Installed([string] $expectedServiceHash, [string] $version, [string] $expectedDesktopHash = '') {
     $desktop = Join-Path $installDir 'shieldplus-desktop.exe'
     if (!(Test-Path -LiteralPath $desktop -PathType Leaf)) {
         $entries = @(Get-ChildItem -LiteralPath $installDir -File -ErrorAction SilentlyContinue).Name -join ', '
         throw "Expected ShieldPlus desktop at the test install destination. Files found: $entries"
     }
-    $observedHash = (Get-FileHash -LiteralPath $desktop).Hash
-    if ($observedHash -ne $expectedHash) {
-        throw "ShieldPlus $version installed SHA-256 $observedHash, expected $expectedHash."
+    $observedDesktopHash = (Get-FileHash -LiteralPath $desktop).Hash
+    if ($expectedDesktopHash -and ($observedDesktopHash -ine $expectedDesktopHash)) {
+        throw "ShieldPlus $version installed desktop SHA-256 $observedDesktopHash, expected $expectedDesktopHash."
+    }
+    $observedServiceHash = (Get-FileHash -LiteralPath $serviceExe).Hash
+    if ($observedServiceHash -ine $expectedServiceHash) {
+        throw "ShieldPlus $version installed service SHA-256 $observedServiceHash, expected $expectedServiceHash."
     }
     $registered = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ShieldPlus' -Name 'DisplayVersion'
     if ($registered -ne $version) {
@@ -76,6 +81,7 @@ function Assert-Installed([string] $expectedHash, [string] $version) {
         }
     }
     Assert-DataPreserved
+    return $observedDesktopHash
 }
 
 function Assert-Removed {
@@ -120,26 +126,29 @@ function Stop-TestSidecar([Diagnostics.Process] $process) {
 
 try {
     Invoke-SilentExe $baseline -Setup
-    Assert-Installed $BaselineDesktopHash $baselineVersion
+    $null = Assert-Installed $BaselineServiceHash $baselineVersion $BaselineDesktopHash
     $service = Start-TestSidecar $baselineVersion
-    $baselineServiceHash = (Get-FileHash -LiteralPath $serviceExe).Hash
+    $baselineServiceFileHash = (Get-FileHash -LiteralPath $serviceExe).Hash
     Invoke-SilentExe $candidate -Setup -ExpectedExit 3
-    if ($service.HasExited -or (Get-FileHash -LiteralPath $serviceExe).Hash -ne $baselineServiceHash) {
+    if ($service.HasExited -or (Get-FileHash -LiteralPath $serviceExe).Hash -ne $baselineServiceFileHash) {
         throw 'Rejected upgrade stopped or replaced the baseline sidecar.'
     }
-    Assert-Installed $BaselineDesktopHash $baselineVersion
+    $null = Assert-Installed $BaselineServiceHash $baselineVersion $BaselineDesktopHash
     Stop-TestSidecar $service
     $databaseHash = (Get-FileHash -LiteralPath $database).Hash
 
     Invoke-SilentExe $candidate -Setup
-    Assert-Installed $CandidateDesktopHash $CandidateVersion
+    $candidateInstalledDesktopHash = Assert-Installed $CandidateServiceHash $CandidateVersion
+    if ($candidateInstalledDesktopHash -ieq $BaselineDesktopHash) {
+        throw 'Candidate upgrade left baseline desktop executable in place.'
+    }
     if ((Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
         throw 'Upgrade changed the existing database before service startup.'
     }
     $service = Start-TestSidecar $CandidateVersion
     Invoke-SilentExe $uninstaller -ExpectedExit 3
     if ($service.HasExited) { throw 'Rejected uninstall stopped the candidate sidecar.' }
-    Assert-Installed $CandidateDesktopHash $CandidateVersion
+    $null = Assert-Installed $CandidateServiceHash $CandidateVersion $candidateInstalledDesktopHash
     Stop-TestSidecar $service
     $databaseHash = (Get-FileHash -LiteralPath $database).Hash
     Write-Host 'Candidate upgrade and live-service removal guard verified.'
@@ -147,7 +156,7 @@ try {
     Invoke-SilentExe $uninstaller
     Assert-Removed
     Invoke-SilentExe $baseline -Setup
-    Assert-Installed $BaselineDesktopHash $baselineVersion
+    $null = Assert-Installed $BaselineServiceHash $baselineVersion $BaselineDesktopHash
     if ((Get-FileHash -LiteralPath $database).Hash -ne $databaseHash) {
         throw 'Uninstall or rollback changed the existing database.'
     }
@@ -158,7 +167,7 @@ try {
     Invoke-SilentExe $uninstaller
     Assert-Removed
     Invoke-SilentExe $candidate -Setup
-    Assert-Installed $CandidateDesktopHash $CandidateVersion
+    $null = Assert-Installed $CandidateServiceHash $CandidateVersion $candidateInstalledDesktopHash
     Write-Host 'Clean candidate install verified.'
     Invoke-SilentExe $uninstaller
     Assert-Removed

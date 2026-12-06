@@ -49,11 +49,12 @@ jobs:
             throw 'Published alpha.7 baseline installer hash mismatch.'
           }
           $version = (Get-Content -Raw -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
-          $desktopHash = (Get-FileHash -LiteralPath 'target/release/shieldplus-desktop.exe').Hash
+          $serviceHash = (Get-FileHash -LiteralPath 'target/release/shieldplus-service.exe').Hash
           & ./scripts/test-product-installer.ps1 -BaselineInstaller $baseline `
             -CandidateInstaller "target/release/bundle/nsis/ShieldPlus_${version}_x64-setup.exe" `
-            -BaselineDesktopHash '8692c52895d7c6f5e7f26b5e865e7e8ffe1314893c15351df3aa692a0a25f9a0' `
-            -CandidateDesktopHash $desktopHash -CandidateVersion $version
+            -BaselineDesktopHash '5af698387740480afc5a97d201d553979708beabf3b90cf6bcf62651afeb5eea' `
+            -BaselineServiceHash 'cdb2bec17f24a3caf1fb4a6181c613c201235f2da5064d5141eaa81c451dbe6e' `
+            -CandidateServiceHash $serviceHash -CandidateVersion $version
       - name: Publish pre-release assets
         if: startsWith(github.ref, 'refs/tags/v')
         env:
