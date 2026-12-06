@@ -539,6 +539,18 @@ fn warm_ollama_model_rejects_non_loopback_and_succeeds_for_loopback() {
 }
 
 #[test]
+fn latest_scan_requests_take_priority_over_generic_incident_keywords() {
+    for prompt in [
+        "Show threats from the last scan",
+        "Tampilkan ancaman dari hasil pindai terakhir",
+    ] {
+        let proposal = classify_deterministic_intent(prompt, None).expect("known scan report");
+        assert_eq!(proposal.kind, AssistantActionKind::GetLastScan);
+        assert!(!proposal.requires_confirmation);
+    }
+}
+
+#[test]
 #[allow(clippy::too_many_lines)]
 fn s13r_f11_grounded_evidence_explanation_and_no_authority_expansion() {
     use shieldplus_contracts::{
@@ -615,6 +627,7 @@ fn s13r_f11_grounded_evidence_explanation_and_no_authority_expansion() {
         })),
     );
     assert!(adv_summary.contains("[base-42]"));
+    assert!(!adv_summary.contains(r"C:\Fixture\"));
     assert!(adv_summary.contains("[corr-99]"));
     assert!(adv_summary.contains("clamAv+yaraX+canaryDecoy"));
     assert!(adv_summary.contains("Windows reported a change to the marker."));

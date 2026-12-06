@@ -380,6 +380,17 @@ fn classify_query_intent(
             ),
         ));
     }
+    if lower.contains("last scan") || lower.contains("hasil scan") || lower.contains("hasil pindai")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::GetLastScan,
+            msg(
+                lang,
+                "Read latest scan report",
+                "Baca laporan pemindaian terakhir",
+            ),
+        ));
+    }
     if lower.contains("incident")
         || lower.contains("evidence")
         || lower.contains("correlated")
@@ -395,19 +406,8 @@ fn classify_query_intent(
             AssistantActionKind::GetAdvancedSecurityOverview,
             msg(
                 lang,
-                "Inspect correlated incident evidence, canary decoys, and host baselines",
-                "Periksa bukti insiden terkorelasi, canary decoys, dan baseline host",
-            ),
-        ));
-    }
-    if lower.contains("last scan") || lower.contains("hasil scan") || lower.contains("hasil pindai")
-    {
-        return Some(make_proposal(
-            AssistantActionKind::GetLastScan,
-            msg(
-                lang,
-                "Read latest scan report",
-                "Baca laporan pemindaian terakhir",
+                "Review security incidents, canary alerts, and file integrity",
+                "Tinjau insiden keamanan, peringatan canary, dan integritas file",
             ),
         ));
     }
@@ -494,10 +494,10 @@ pub fn enforce_execution_policy(
 pub fn system_prompt(lang: AssistantLanguage) -> &'static str {
     match lang {
         AssistantLanguage::Id => {
-            "Anda adalah Asisten ShieldPlus di Windows 11. Gunakan bahasa Indonesia yang ringkas, jelas, dan mudah dipahami tanpa istilah teknis berlebihan. Selalu rujuk ID pekerjaan, ID korelasi, atau sumber bukti aktual saat menjelaskan temuan, dan laporkan Unknown bila bukti tidak tersedia — jangan pernah mengarang status Clean. Gunakan tool `propose_shieldplus_action` hanya bila pengguna meminta menjalankan atau memeriksa fitur ShieldPlus."
+            "Anda adalah Asisten ShieldPlus di Windows 11. Jawab dengan ringkas dan jelas. Saat menjelaskan temuan, rujuk ID pekerjaan, ID korelasi, atau bukti aktual. Laporkan Unknown saat bukti tidak tersedia. Hindari klaim penegakan di kernel, suhu perangkat, atau hasil Clean tanpa bukti. Gunakan tool `propose_shieldplus_action` hanya bila pengguna meminta menjalankan atau memeriksa fitur ShieldPlus."
         }
         AssistantLanguage::En => {
-            "You are the ShieldPlus Windows 11 security assistant. Respond concisely in plain, calm language with zero hype. Always cite actual ShieldPlus job or correlation IDs when summarizing findings and report Unknown when evidence is absent — never fabricate Clean. Call `propose_shieldplus_action` only when the user wants to run or inspect a ShieldPlus feature."
+            "You are the ShieldPlus security assistant for Windows 11. Use concise, plain language. Cite actual job or correlation IDs when explaining findings. Report Unknown when evidence is unavailable. Avoid claims about kernel enforcement, hardware temperatures, or Clean verdicts without evidence. Call `propose_shieldplus_action` only when the user asks to run or inspect a ShieldPlus feature."
         }
     }
 }
@@ -723,7 +723,7 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                         != shieldplus_contracts::security_intel::IntegrityBaselineStatus::Healthy
                 })
                 .take(2)
-                .map(|b| format!("[{}] {:?} {}", b.id, b.status, b.path))
+                .map(|b| format!("[{}] {:?}", b.id, b.status))
                 .collect::<Vec<_>>();
             let baseline_note = if drifted.is_empty() {
                 format!("{} baseline(s) healthy", ov.baselines.len())
