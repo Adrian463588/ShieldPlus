@@ -160,6 +160,8 @@ export function ActivityView({
                     <option value="scan">Scan</option>
                     <option value="quarantine">Quarantine</option>
                     <option value="monitoring">Monitoring</option>
+                    <option value="canary">Canary</option>
+                    <option value="integrity">Integrity</option>
                     <option value="behavioral">Behavior</option>
                     <option value="firewall">Firewall</option>
                     <option value="dns">DNS &amp; Web</option>

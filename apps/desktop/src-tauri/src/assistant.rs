@@ -380,6 +380,26 @@ fn classify_query_intent(
             ),
         ));
     }
+    if lower.contains("incident")
+        || lower.contains("evidence")
+        || lower.contains("correlated")
+        || lower.contains("canary")
+        || lower.contains("alert")
+        || lower.contains("threat")
+        || lower.contains("insiden")
+        || lower.contains("bukti")
+        || lower.contains("peringatan")
+        || lower.contains("ancaman")
+    {
+        return Some(make_proposal(
+            AssistantActionKind::GetAdvancedSecurityOverview,
+            msg(
+                lang,
+                "Inspect correlated incident evidence, canary decoys, and host baselines",
+                "Periksa bukti insiden terkorelasi, canary decoys, dan baseline host",
+            ),
+        ));
+    }
     if lower.contains("last scan") || lower.contains("hasil scan") || lower.contains("hasil pindai")
     {
         return Some(make_proposal(
@@ -474,10 +494,10 @@ pub fn enforce_execution_policy(
 pub fn system_prompt(lang: AssistantLanguage) -> &'static str {
     match lang {
         AssistantLanguage::Id => {
-            "Anda adalah Asisten ShieldPlus di Windows 11. Gunakan bahasa Indonesia yang ringkas, jelas, dan mudah dipahami tanpa istilah teknis berlebihan. Jangan pernah mengklaim ShieldPlus memiliki driver kernel atau sensor suhu hardware bila statusnya Unknown. Gunakan tool `propose_shieldplus_action` hanya bila pengguna meminta menjalankan atau memeriksa fitur ShieldPlus."
+            "Anda adalah Asisten ShieldPlus di Windows 11. Gunakan bahasa Indonesia yang ringkas, jelas, dan mudah dipahami tanpa istilah teknis berlebihan. Selalu rujuk ID pekerjaan, ID korelasi, atau sumber bukti aktual saat menjelaskan temuan, dan laporkan Unknown bila bukti tidak tersedia — jangan pernah mengarang status Clean. Gunakan tool `propose_shieldplus_action` hanya bila pengguna meminta menjalankan atau memeriksa fitur ShieldPlus."
         }
         AssistantLanguage::En => {
-            "You are the ShieldPlus Windows 11 security assistant. Respond concisely in plain, calm language with zero hype. Never claim kernel enforcement or hardware thermal readings when status is Unknown. Call `propose_shieldplus_action` only when the user wants to run or inspect a ShieldPlus feature."
+            "You are the ShieldPlus Windows 11 security assistant. Respond concisely in plain, calm language with zero hype. Always cite actual ShieldPlus job or correlation IDs when summarizing findings and report Unknown when evidence is absent — never fabricate Clean. Call `propose_shieldplus_action` only when the user wants to run or inspect a ShieldPlus feature."
         }
     }
 }
@@ -612,16 +632,41 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                 p.candidates.len()
             )
         }
-        ServiceReply::MaybeScanReport(Some(r)) => format!(
-            "Latest {:?} scan: {:?} · {} scanned, {} detected, {} quarantined, {} skipped.",
-            r.mode,
-            r.verdict,
-            r.scanned_files,
-            r.detected_files,
-            r.quarantined_files,
-            r.skipped_files
-        ),
-        ServiceReply::MaybeScanReport(None) => "No completed scan report recorded yet.".to_owned(),
+        ServiceReply::MaybeScanReport(Some(r)) => {
+            let generation_tag = match (r.signature_version, r.yara_generation.as_deref()) {
+                (Some(sig), Some(yara)) => format!(" · DB v{sig} / {yara}"),
+                (Some(sig), None) => format!(" · DB v{sig}"),
+                (None, Some(yara)) => format!(" · {yara}"),
+                (None, None) => String::new(),
+            };
+            let findings_note = if r.findings.is_empty() {
+                String::new()
+            } else {
+                let sample = r
+                    .findings
+                    .iter()
+                    .take(2)
+                    .map(|f| format!("{:?}:{}", f.engine, f.signature))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(" · Findings: {sample}")
+            };
+            format!(
+                "Latest {:?} scan [job {}]: {:?} (ClamAV: {:?}, YARA-X: {:?}{generation_tag}) · {} checked, {} detected, {} quarantined, {} skipped{findings_note}.",
+                r.mode,
+                r.job_id,
+                r.verdict,
+                r.clamav,
+                r.yara_x,
+                r.scanned_files,
+                r.detected_files,
+                r.quarantined_files,
+                r.skipped_files
+            )
+        }
+        ServiceReply::MaybeScanReport(None) => {
+            "Scan status: Unknown — no completed scan report recorded yet.".to_owned()
+        }
         ServiceReply::ProtectionOverview(ov) => format!(
             "Real-time monitoring: {} · {} watched folder(s) · {} active behavioral alert(s).",
             if ov.monitoring.enabled { "On" } else { "Off" },
@@ -669,12 +714,56 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                 apps.len()
             )
         }
-        ServiceReply::AdvancedSecurityOverview(ov) => format!(
-            "Integrity baselines: {} tracked · Canary monitoring: {} · Correlated threats: {}.",
-            ov.baselines.len(),
-            if ov.canary.enabled { "On" } else { "Off" },
-            ov.correlated_threats.len()
-        ),
+        ServiceReply::AdvancedSecurityOverview(ov) => {
+            let drifted = ov
+                .baselines
+                .iter()
+                .filter(|b| {
+                    b.status
+                        != shieldplus_contracts::security_intel::IntegrityBaselineStatus::Healthy
+                })
+                .take(2)
+                .map(|b| format!("[{}] {:?} {}", b.id, b.status, b.path))
+                .collect::<Vec<_>>();
+            let baseline_note = if drifted.is_empty() {
+                format!("{} baseline(s) healthy", ov.baselines.len())
+            } else {
+                format!(
+                    "{} baseline(s), drift: {}",
+                    ov.baselines.len(),
+                    drifted.join("; ")
+                )
+            };
+            let canary_note = match &ov.canary.last_event_detail {
+                Some(detail) => format!("Canary {:?} ({detail})", ov.canary.status),
+                None => format!("Canary {:?}", ov.canary.status),
+            };
+            let threat_note = if ov.correlated_threats.is_empty() {
+                "No correlated threats recorded".to_owned()
+            } else {
+                let refs = ov
+                    .correlated_threats
+                    .iter()
+                    .take(3)
+                    .map(|t| {
+                        format!(
+                            "[{}] {} via {} ({}x): {}",
+                            t.id,
+                            t.severity,
+                            t.engines.join("+"),
+                            t.hit_count,
+                            t.summary
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                format!(
+                    "{} correlated threat(s): {refs}",
+                    ov.correlated_threats.len()
+                )
+            };
+            format!("{baseline_note} · {canary_note} · {threat_note}.")
+        }
         ServiceReply::MaybeScanProgress(Some(p)) => format!(
             "{:?} scan started (job {}, status: {:?}).",
             p.mode, p.job_id, p.status
