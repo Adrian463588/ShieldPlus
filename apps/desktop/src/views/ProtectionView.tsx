@@ -50,6 +50,8 @@ export function ProtectionView({
   const [advData, setAdvData] = useState<AdvancedSecurityOverview | null>(null);
   const [baselinePath, setBaselinePath] = useState('');
   const [canaryDir, setCanaryDir] = useState('');
+  const [canaryPending, setCanaryPending] = useState(false);
+  const [canaryError, setCanaryError] = useState<string | null>(null);
   const [inspectPath, setInspectPath] = useState('C:\\Windows\\System32\\notepad.exe');
   const [peResult, setPeResult] = useState<StaticPeInspection | null>(null);
 
@@ -120,6 +122,31 @@ export function ProtectionView({
       setError(readableApiError(reason, 'Unable to change monitoring state.'));
     }
   };
+
+  const changeCanary = async (enabled: boolean) => {
+    setCanaryError(null);
+    setCanaryPending(true);
+    try {
+      setAdvData(await configureCanaryDir(enabled ? canaryDir.trim() : null, enabled));
+    } catch (reason) {
+      setCanaryError(readableApiError(reason, 'Could not change the canary marker. Try again.'));
+    } finally {
+      setCanaryPending(false);
+    }
+  };
+
+  const canary = advData?.canary;
+  const canaryAlerted = canary?.status === 'triggeredAlert' && canary.enabled;
+  let canaryLabel = 'Off';
+  if (canary?.enabled) {
+    if (canaryAlerted) canaryLabel = 'Change detected';
+    else if (canary.status === 'blockedOrMissing') canaryLabel = 'Marker unavailable';
+    else if (!data?.monitoring.enabled) canaryLabel = 'Waiting for monitoring';
+    else if (!data.monitoring.active || data.monitoring.coverageGap) {
+      canaryLabel = 'Coverage incomplete';
+    } else if (canary.status === 'armedAlertOnly') canaryLabel = 'Armed';
+    else canaryLabel = 'Status unknown';
+  }
 
   const handleUsbPolicy = async (policy: UsbPolicy) => {
     setError(null);
@@ -591,58 +618,58 @@ export function ProtectionView({
             )}
           </section>
 
-          <section className="surface-panel">
+          <section className="surface-panel" aria-busy={canaryPending}>
             <div className="panel-header">
               <div>
-                <h2 className="panel-title">Alert-Only Synthetic Canary Decoys</h2>
+                <h2 className="panel-title">Canary alerts</h2>
                 <p className="muted-note">
-                  Creates benign synthetic decoy files inside a chosen user folder to raise high-severity alerts when touched. Contains zero real secrets and never suspends processes.
+                  ShieldPlus places a harmless marker in the selected folder and alerts you if Windows reports a change.
                 </p>
               </div>
-              <span className={`badge ${advData.canary.status === 'triggeredAlert' ? 'badge-danger' : advData.canary.enabled ? 'badge-healthy' : 'badge-neutral'}`}>
-                {advData.canary.status}
+              <span className={`badge ${canaryAlerted ? 'badge-danger' : canaryLabel === 'Coverage incomplete' || canaryLabel === 'Marker unavailable' ? 'badge-warning' : 'badge-neutral'}`} role="status">
+                {canaryPending ? 'Saving…' : canaryLabel}
               </span>
             </div>
             <div className="form-grid" style={{ marginBottom: 10 }}>
               <div className="field">
-                <label htmlFor="canary-folder">Writable non-system folder</label>
+                <label htmlFor="canary-folder">Folder for the marker</label>
                 <input
                   id="canary-folder"
                   className="input"
                   value={canaryDir}
                   onChange={(e) => setCanaryDir(e.target.value)}
-                  placeholder="C:\Users\...\Documents\CanaryDecoys"
+                  disabled={canaryPending}
+                  aria-describedby={canaryError ? 'canary-error' : 'canary-help'}
+                  placeholder="C:\Users\…\Documents"
                 />
               </div>
               <div className="row-actions" style={{ alignSelf: 'end' }}>
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={!canaryDir.trim()}
-                  onClick={async () => {
-                    setError(null);
-                    try {
-                      setAdvData(await configureCanaryDir(canaryDir.trim(), true));
-                    } catch (reason) {
-                      setError(readableApiError(reason, 'Failed arming canary decoys.'));
-                    }
-                  }}
+                  disabled={!canaryDir.trim() || canaryPending}
+                  onClick={() => void changeCanary(true)}
                 >
-                  Arm decoys
+                  {advData.canary.enabled ? 'Replace marker' : 'Arm marker'}
                 </button>
                 {advData.canary.enabled ? (
                   <button
                     type="button"
                     className="btn"
-                    onClick={async () => setAdvData(await configureCanaryDir(null, false))}
+                    disabled={canaryPending}
+                    onClick={() => void changeCanary(false)}
                   >
-                    Disarm
+                    Disarm marker
                   </button>
                 ) : null}
               </div>
             </div>
+            <p className="muted-note" id="canary-help">
+              Folder monitoring must be on to receive alerts. Disarming leaves the marker in the folder.
+            </p>
+            {canaryError ? <p className="inline-alert error" id="canary-error" role="alert">{canaryError}</p> : null}
             {advData.canary.lastEventDetail ? (
-              <div className="inline-alert info">{advData.canary.lastEventDetail}</div>
+              <p className="inline-alert info">Last alert · {advData.canary.lastEventDetail}</p>
             ) : null}
           </section>
 

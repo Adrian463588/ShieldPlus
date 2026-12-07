@@ -31,7 +31,10 @@ use shieldplus_windows::{
 use uuid::Uuid;
 
 use super::map_storage_err;
-use crate::state::{ServiceContext, now_unix_seconds};
+use crate::{
+    monitors::apply_monitoring_state,
+    state::{ServiceContext, now_unix_seconds},
+};
 
 const PREVIEW_TTL_SECONDS: u64 = 900;
 const MAX_SCAN_ENTRIES_PER_DIR: usize = 4_000;
@@ -114,6 +117,9 @@ pub fn handle(ctx: &Arc<ServiceContext>, op: ServiceOperation) -> Result<Service
                 .storage
                 .update_settings(&patch, expected_revision)
                 .map_err(map_storage_err)?;
+            if let Some(enabled) = patch.monitoring_enabled {
+                apply_monitoring_state(ctx, enabled, Vec::new());
+            }
             Ok(ServiceReply::Settings(updated))
         }
         _ => Err(ApiError {

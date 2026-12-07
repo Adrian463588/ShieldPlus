@@ -570,6 +570,7 @@ pub fn enumerate_removable_volumes() -> Vec<RemovableDevice> {
 pub fn run_directory_watcher(
     root: &Path,
     stop: &AtomicBool,
+    watch_subtree: bool,
     mut on_batch: impl FnMut(FsWatchBatch),
 ) -> io::Result<()> {
     let wide = wide_null(root);
@@ -600,7 +601,9 @@ pub fn run_directory_watcher(
 
     let mut buffer = vec![0_u8; 64 * 1024];
     while !stop.load(Ordering::Relaxed) {
-        if let Some(batch) = poll_watch_batch(dir_handle, event, root, &mut buffer, stop)? {
+        if let Some(batch) =
+            poll_watch_batch(dir_handle, event, root, &mut buffer, stop, watch_subtree)?
+        {
             on_batch(batch);
         }
     }
@@ -613,6 +616,7 @@ fn poll_watch_batch(
     root: &Path,
     buffer: &mut [u8],
     stop: &AtomicBool,
+    watch_subtree: bool,
 ) -> io::Result<Option<FsWatchBatch>> {
     let notify_filter =
         FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE;
@@ -628,7 +632,7 @@ fn poll_watch_batch(
             dir_handle,
             buffer.as_mut_ptr().cast::<c_void>(),
             u32::try_from(buffer.len()).unwrap_or(65_536),
-            true,
+            watch_subtree,
             notify_filter,
             Some(&raw mut bytes_returned),
             Some(&raw mut overlapped),

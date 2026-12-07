@@ -1936,7 +1936,7 @@ impl Storage {
         Ok(())
     }
 
-    /// Saves the alert-only synthetic canary decoy configuration and state (`E12-F03`).
+    /// Saves the canary configuration while preserving the last observed alert.
     ///
     /// # Errors
     /// Returns `StorageError` on SQL or serialization failure.
@@ -1953,9 +1953,7 @@ impl Storage {
                 enabled = excluded.enabled,
                 directory = excluded.directory,
                 canary_files_json = excluded.canary_files_json,
-                status = excluded.status,
-                last_event_unix = excluded.last_event_unix,
-                last_event_detail = excluded.last_event_detail",
+                status = excluded.status",
             params![
                 i64::from(state.enabled),
                 state.directory,
@@ -2007,6 +2005,27 @@ impl Storage {
         }))
     }
 
+    /// Latches one alert for the observed marker set while it is still armed.
+    ///
+    /// # Errors
+    /// Returns `StorageError` on serialization or database failure.
+    pub fn record_canary_change(
+        &self,
+        armed: &CanaryState,
+        now: u64,
+        detail: &str,
+    ) -> Result<bool, StorageError> {
+        let files = serde_json::to_string(&armed.canary_files)?;
+        let updated = self.lock_conn()?.execute(
+            "UPDATE canary_state SET status = 'triggeredAlert',
+                 last_event_unix = ?1, last_event_detail = ?2
+             WHERE id = 'default' AND enabled = 1 AND status = 'armedAlertOnly'
+                 AND directory = ?3 AND canary_files_json = ?4",
+            params![sqlite_int(now)?, detail, armed.directory, files],
+        )?;
+        Ok(updated == 1)
+    }
+
     /// Records and deduplicates a detection across engines/monitors using SHA-256 or path (`E12-F05`).
     ///
     /// # Errors
@@ -2042,14 +2061,13 @@ impl Storage {
             }
             let merged_sev = max_severity(&prev_sev, severity).to_owned();
             let new_hits = hit_count.saturating_add(1);
-            let summary = format!(
-                "{signature} correlated across {} engine(s) ({new_hits} hit(s))",
-                engines.len()
-            );
+            let summary = format!("{signature} observed by {engine}");
             tx.execute(
                 "UPDATE correlated_threat
-                 SET subject_path = ?1, sha256 = COALESCE(?2, sha256), engines_json = ?3, severity = ?4,
-                     hit_count = ?5, last_seen_unix = ?6, summary = ?7
+                 SET subject_path = CASE WHEN ?6 >= last_seen_unix THEN ?1 ELSE subject_path END,
+                     sha256 = COALESCE(?2, sha256), engines_json = ?3, severity = ?4, hit_count = ?5,
+                     first_seen_unix = MIN(first_seen_unix, ?6), last_seen_unix = MAX(last_seen_unix, ?6),
+                     summary = CASE WHEN ?6 >= last_seen_unix THEN ?7 ELSE summary END
                  WHERE id = ?8",
                 params![
                     subject_path,
@@ -2100,7 +2118,7 @@ impl Storage {
             "SELECT id, dedup_key, subject_path, sha256, engines_json, severity, hit_count,
                     first_seen_unix, last_seen_unix, summary
              FROM correlated_threat
-             ORDER BY last_seen_unix DESC
+             ORDER BY last_seen_unix DESC, id
              LIMIT ?1",
         )?;
         let rows = stmt.query_map(params![i64::from(limit.min(200))], |row| {

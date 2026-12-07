@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.11.0
@@ -30,10 +32,29 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = if ($env:GITHUB_REF_NAME -match '^v(.+)$') { $Matches[1] } else { (Get-Content -Raw -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json).version }
+          $version = (Get-Content -Raw -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw 'Release tag must match the version built from the repository.'
+          }
           & ./scripts/build-release.ps1 -EvidenceDirectory 'target/release-evidence' -ProductVersion $version
           node ./scripts/generate-sbom.mjs 'target/release-evidence' $version
           if ($LASTEXITCODE -ne 0) { throw 'SBOM generation failed.' }
+      - name: Verify Windows installer upgrade and rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $baseline = 'target/release-evidence/ShieldPlus_0.1.0-alpha.7_x64-setup.exe'
+          Invoke-WebRequest -Uri 'https://github.com/Adrian463588/ShieldPlus/releases/download/v0.1.0-alpha.7/ShieldPlus_0.1.0-alpha.7_x64-setup.exe' -OutFile $baseline
+          if ((Get-FileHash -LiteralPath $baseline).Hash -ne '0bf1c24ebde500be8911c916695e3c92e6b85e6c9860720558cc8718b897ee77') {
+            throw 'Published alpha.7 baseline installer hash mismatch.'
+          }
+          $version = (Get-Content -Raw -LiteralPath 'apps/desktop/src-tauri/tauri.conf.json' | ConvertFrom-Json).version
+          $serviceHash = (Get-FileHash -LiteralPath 'target/release/shieldplus-service.exe').Hash
+          & ./scripts/test-product-installer.ps1 -BaselineInstaller $baseline `
+            -CandidateInstaller "target/release/bundle/nsis/ShieldPlus_${version}_x64-setup.exe" `
+            -BaselineDesktopHash '5af698387740480afc5a97d201d553979708beabf3b90cf6bcf62651afeb5eea' `
+            -BaselineServiceHash 'cdb2bec17f24a3caf1fb4a6181c613c201235f2da5064d5141eaa81c451dbe6e' `
+            -CandidateServiceHash $serviceHash -CandidateVersion $version
       - name: Publish pre-release assets
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -53,6 +74,12 @@ jobs:
             'target/release-evidence/sbom-spdx.json',
             'target/release-evidence/LICENSE-THIRD-PARTY.md'
           )
+          foreach ($file in $assets | Where-Object { $_.EndsWith('.exe') }) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'Valid') {
+              throw "Package publication requires a valid Authenticode signature on $(Split-Path -Leaf $file). Status: $($signature.Status)."
+            }
+          }
           gh release view $tag --json id *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --clobber

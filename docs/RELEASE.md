@@ -1,6 +1,12 @@
 # Build, update and release
 
-## Ready-to-use alpha installer and portable bundle (`0.1.0-alpha.7`)
+## Alpha.8 candidate
+
+The checkout builds `0.1.0-alpha.8`. The current public alpha is `0.1.0-alpha.7`. See [Revision 21 acceptance](../revisions/Revision_21/ACCEPTANCE.md) for upgrade evidence and publication status.
+
+Before updating or removing ShieldPlus, let current scans finish and exit the desktop app. Setup checks whether the installed background service is still running. If it is, stop the local ShieldPlus service or restart Windows, then retry setup before opening ShieldPlus. Silent setup or removal returns exit code 3 when this check blocks the operation.
+
+The installed and portable apps share the local service profile. When switching between versions, finish scans and stop the previous version's background service before starting the other package.
 
 Run from the repository root on Windows x64 (`pwsh` or Windows PowerShell 5.1):
 
@@ -12,7 +18,7 @@ node .\scripts\generate-sbom.mjs target/release-evidence
 
 This builds `shieldplus-service.exe`, `shieldplus-desktop.exe`, the NSIS per-user installer `target/release/bundle/nsis/ShieldPlus_<version>_x64-setup.exe`, and a self-contained portable folder/archive `target/release/bundle/portable/ShieldPlus_<version>_x64-portable.zip` containing both executables alongside `resources/` (`rules/`, `feeds/`), `extensions/shieldplus-browser/`, `LICENSE`, `README.md`, and `SHA256SUMS.txt`. `shieldplus-desktop.exe` automatically discovers `shieldplus-service.exe`, rules, feeds, and the browser extension in its own directory when launched from the portable folder.
 
-Pushing a `v*` Git tag triggers [the release workflow](../.github/workflows/release.yml) to build, test, generate `SHA256SUMS.txt`, `BUNDLED-RESOURCES.sha256`, `sbom-spdx.json`, and `LICENSE-THIRD-PARTY.md`, and publish pre-release assets. Builds remain unsigned alpha packages until EV Authenticode signing completes.
+Run the [release workflow](../.github/workflows/release.yml) on a candidate branch to build and exercise the NSIS lifecycle on a disposable Windows runner. It tests upgrade against the pinned alpha.7 release and checks retention of the existing database and Ollama model fixture. The workflow generates checksums, the resource manifest, SPDX SBOM and third-party notices. Tag-triggered publication requires the tag to match the built version and valid Authenticode signatures on the installer, desktop executable and service executable. Configure the approved signing identity before tagging. [Authenticode verification](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature).
 
 ## Sprint 0 development installer
 

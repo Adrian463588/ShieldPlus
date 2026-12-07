@@ -2,7 +2,7 @@ use shieldplus_contracts::{
     ipc::ServiceOperation,
     scan::{ApiError, ApiErrorCode},
 };
-use shieldplus_windows::pipe::CallerIdentity;
+use shieldplus_windows::pipe::{CallerIdentity, is_current_process_admin};
 
 use crate::config::ServiceRuntimeMode;
 
@@ -28,6 +28,15 @@ pub fn authorize_operation(
     }
 
     match op {
+        ServiceOperation::ConfigureCanaryDir { .. }
+            if (!caller.is_admin
+                && (mode == ServiceRuntimeMode::ScmService || is_current_process_admin()))
+                || (mode != ServiceRuntimeMode::ScmService && caller.sid != service_user_sid) =>
+        {
+            Err(unauthorized(
+                "Canary changes require the local session owner or a Windows administrator.",
+            ))
+        }
         ServiceOperation::PreviewCleanup
         | ServiceOperation::PreviewCleanupWithOptions { .. }
         | ServiceOperation::ExecuteCleanup { .. }

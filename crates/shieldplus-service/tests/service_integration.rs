@@ -5,7 +5,7 @@ use std::{
     fs,
     path::PathBuf,
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use shieldplus_contracts::{
@@ -340,25 +340,42 @@ fn monitoring_burst_schedules_privacy_utilities_and_settings_work_via_pipe() {
     };
     assert_eq!(s1.revision, 2);
 
+    let read_protection = || {
+        let ServiceReply::ProtectionOverview(overview) = call_pipe_operation(
+            &pipe,
+            Duration::from_secs(3),
+            ServiceOperation::GetProtectionOverview,
+        )
+        .expect("protection overview") else {
+            panic!("expected ProtectionOverview");
+        };
+        overview
+    };
     apply_monitoring_state(&host.ctx, true, vec![watch_dir.path().to_path_buf()]);
-    thread::sleep(Duration::from_millis(150));
+    let readiness_probe = watch_dir.path().join("watcher-ready.txt");
+    let readiness_deadline = Instant::now() + Duration::from_secs(10);
+    while read_protection().monitoring.processed_events == 0 {
+        assert!(
+            Instant::now() < readiness_deadline,
+            "Windows watcher did not process the readiness probe"
+        );
+        fs::write(&readiness_probe, "watcher readiness fixture").expect("write readiness probe");
+        thread::sleep(Duration::from_millis(100));
+    }
 
     // Create 18 distinct rapid modifications to trigger user-mode burst heuristic
     for i in 0..18 {
         let p = watch_dir.path().join(format!("doc-{i}.locked"));
         fs::write(&p, format!("burst-{i}")).expect("write burst");
     }
-    thread::sleep(Duration::from_millis(650));
-
-    let ServiceReply::ProtectionOverview(prot) = call_pipe_operation(
-        &pipe,
-        Duration::from_secs(3),
-        ServiceOperation::GetProtectionOverview,
-    )
-    .expect("protection overview") else {
-        panic!("expected ProtectionOverview");
-    };
-    assert_ne!(prot.behavioral_alerts.len(), 0);
+    let alert_deadline = Instant::now() + Duration::from_secs(10);
+    while read_protection().behavioral_alerts.is_empty() {
+        assert!(
+            Instant::now() < alert_deadline,
+            "Windows file burst did not produce a behavioral alert"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
 
     let sched = ScanSchedule {
         id: "sched-due".to_owned(),
@@ -461,6 +478,179 @@ fn network_privacy_and_shredder_work_via_pipe() {
     assert_eq!(out.shredded_files, 1);
     assert!(!shred_target.exists());
 
+    host.shutdown();
+}
+
+#[test]
+fn canary_keeps_existing_files_and_latches_a_single_windows_change_alert() {
+    use shieldplus_contracts::security_intel::CanaryStatus;
+    use shieldplus_service::monitors::apply_monitoring_state;
+
+    let data = TempDir::new().expect("service data");
+    let watched = TempDir::new().expect("ordinary watch root");
+    let markers = TempDir::new().expect("marker directory");
+    let existing = markers.path().join(".shieldplus_canary_readme.txt");
+    fs::write(&existing, b"user file").expect("existing file fixture");
+    let config = test_config(&data);
+    let pipe = config.pipe_name.clone();
+    let mut host = ServiceHost::start(config).expect("start isolated Windows service");
+    let send = |op| call_pipe_operation(&pipe, Duration::from_secs(3), op).expect("request");
+    let settings = host
+        .ctx
+        .storage
+        .get_settings()
+        .expect("read monitoring policy");
+    host.ctx
+        .storage
+        .update_settings(
+            &SettingsPatch {
+                monitoring_enabled: Some(true),
+                ..SettingsPatch::default()
+            },
+            settings.revision,
+        )
+        .expect("enable monitoring for disposable fixtures");
+    apply_monitoring_state(&host.ctx, true, vec![watched.path().to_path_buf()]);
+    let ServiceReply::AdvancedSecurityOverview(armed) =
+        send(ServiceOperation::ConfigureCanaryDir {
+            directory: Some(markers.path().to_string_lossy().into_owned()),
+            enabled: true,
+        })
+    else {
+        panic!("expected canary overview");
+    };
+    assert_eq!(
+        fs::read(&existing).expect("existing file preserved"),
+        b"user file"
+    );
+    assert_eq!(armed.canary.status, CanaryStatus::ArmedAlertOnly);
+    assert_eq!(armed.canary.canary_files.len(), 1);
+    let marker = std::path::PathBuf::from(&armed.canary.canary_files[0]);
+    wait_for_canary_change(&host.ctx.storage, &marker);
+    fs::write(&marker, b"another benign change").expect("repeat marker change");
+    std::thread::sleep(Duration::from_millis(250));
+    let evidence = host
+        .ctx
+        .storage
+        .list_correlated_threats(10)
+        .expect("correlations");
+    assert_eq!(evidence.len(), 1);
+    assert_eq!(evidence[0].hit_count, 1);
+    assert!(evidence[0].summary.contains("changed"));
+    let ServiceReply::ProtectionOverview(protection) =
+        send(ServiceOperation::GetProtectionOverview)
+    else {
+        panic!("expected protection overview");
+    };
+    assert!(
+        protection
+            .monitoring
+            .watched_paths
+            .contains(&watched.path().to_string_lossy().into_owned())
+    );
+
+    let ServiceReply::AdvancedSecurityOverview(disarmed) =
+        send(ServiceOperation::ConfigureCanaryDir {
+            directory: None,
+            enabled: false,
+        })
+    else {
+        panic!("expected canary overview");
+    };
+    assert_eq!(disarmed.canary.status, CanaryStatus::Inactive);
+    assert_eq!(
+        fs::read(&marker).expect("modified marker retained"),
+        b"another benign change"
+    );
+    fs::write(&marker, b"change after disarm").expect("inactive marker");
+    std::thread::sleep(Duration::from_millis(200));
+    let persisted = host.ctx.storage.get_canary_state().expect("canary state");
+    assert_eq!(persisted.status, CanaryStatus::Inactive);
+    assert!(persisted.last_event_unix_seconds.is_some());
+    assert_eq!(
+        host.ctx
+            .storage
+            .list_correlated_threats(10)
+            .expect("correlations")[0]
+            .hit_count,
+        1
+    );
+    host.shutdown();
+}
+
+fn wait_for_canary_change(storage: &shieldplus_storage::Storage, marker: &std::path::Path) {
+    use shieldplus_contracts::security_intel::CanaryStatus;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    loop {
+        fs::write(marker, b"benign QA modification").expect("modify synthetic marker");
+        std::thread::sleep(Duration::from_millis(100));
+        if storage.get_canary_state().expect("canary state").status == CanaryStatus::TriggeredAlert
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Windows marker change was not observed"
+        );
+    }
+}
+
+#[test]
+fn canary_status_reports_missing_after_monitoring_is_disabled() {
+    use shieldplus_contracts::security_intel::CanaryStatus;
+    use shieldplus_service::monitors::apply_monitoring_state;
+
+    let data = TempDir::new().expect("service data");
+    let monitored = TempDir::new().expect("monitoring folder");
+    let markers = TempDir::new().expect("marker directory");
+    let config = test_config(&data);
+    let pipe = config.pipe_name.clone();
+    let mut host = ServiceHost::start(config).expect("start isolated Windows service");
+    let send = |op| call_pipe_operation(&pipe, Duration::from_secs(3), op).expect("request");
+    let arm = || ServiceOperation::ConfigureCanaryDir {
+        directory: Some(markers.path().to_string_lossy().into_owned()),
+        enabled: true,
+    };
+    let ServiceReply::AdvancedSecurityOverview(armed) = send(arm()) else {
+        panic!("expected canary overview");
+    };
+    apply_monitoring_state(&host.ctx, true, vec![monitored.path().to_path_buf()]);
+    wait_for_canary_change(
+        &host.ctx.storage,
+        std::path::Path::new(&armed.canary.canary_files[0]),
+    );
+    let persisted = host.ctx.storage.get_canary_state().expect("previous alert");
+    let ServiceReply::Settings(settings) = send(ServiceOperation::GetSettings) else {
+        panic!("expected settings");
+    };
+    send(ServiceOperation::UpdateSettings {
+        patch: SettingsPatch {
+            monitoring_enabled: Some(false),
+            ..SettingsPatch::default()
+        },
+        expected_revision: settings.revision,
+    });
+    let ServiceReply::ProtectionOverview(stopped) = send(ServiceOperation::GetProtectionOverview)
+    else {
+        panic!("expected protection overview");
+    };
+    assert!(!stopped.monitoring.active);
+    let ServiceReply::AdvancedSecurityOverview(rearmed) = send(arm()) else {
+        panic!("expected canary overview");
+    };
+    let new_marker = &rearmed.canary.canary_files[0];
+    fs::remove_file(new_marker).expect("remove the new disposable marker");
+    let ServiceReply::AdvancedSecurityOverview(missing) =
+        send(ServiceOperation::GetAdvancedSecurityOverview)
+    else {
+        panic!("expected canary overview");
+    };
+    assert_eq!(missing.canary.status, CanaryStatus::BlockedOrMissing);
+    assert_eq!(
+        missing.canary.last_event_detail,
+        persisted.last_event_detail
+    );
     host.shutdown();
 }
 
@@ -886,5 +1076,115 @@ fn sprint15_firewall_invalid_path_returns_invalid_input_and_not_unauthorized() {
     )
     .expect_err("non-admin EnableFirewallProfile must require admin");
     assert_eq!(profile_err.code, ApiErrorCode::Unauthorized);
+    host.shutdown();
+}
+
+#[test]
+fn s13r_f05_f06_f08_incident_timeline_rebaseline_missing_attribution_and_network_metadata() {
+    use shieldplus_contracts::security_intel::IntegrityBaselineStatus;
+
+    let data_dir = TempDir::new().expect("data dir");
+    let work_dir = TempDir::new().expect("work dir");
+    let cfg = test_config(&data_dir);
+    let pipe = cfg.pipe_name.clone();
+    let mut host = ServiceHost::start(cfg).expect("start service");
+    let send = |op| call_pipe_operation(&pipe, Duration::from_secs(3), op).expect("pipe reply");
+
+    let target = work_dir.path().join("watched_config.json");
+    fs::write(&target, br#"{"policy":"v1"}"#).expect("write v1 baseline fixture");
+    let target_str = target.to_string_lossy().into_owned();
+
+    // 1. Approve initial baseline -> Healthy
+    let ServiceReply::IntegrityBaselines(initial) =
+        send(ServiceOperation::ApproveIntegrityBaseline {
+            path: target_str.clone(),
+        })
+    else {
+        panic!("expected IntegrityBaselines");
+    };
+    assert_eq!(initial.len(), 1);
+    assert_eq!(initial[0].status, IntegrityBaselineStatus::Healthy);
+
+    // 2. Modify file -> ModifiedHash + correlated finding + alert with unknown/None PID attribution
+    fs::write(&target, br#"{"policy":"v2"}"#).expect("modify baseline fixture");
+    let ServiceReply::IntegrityBaselines(drifted) = send(ServiceOperation::CheckIntegrityBaselines)
+    else {
+        panic!("expected IntegrityBaselines");
+    };
+    assert_eq!(drifted[0].status, IntegrityBaselineStatus::ModifiedHash);
+
+    let ServiceReply::ProtectionOverview(prot) = send(ServiceOperation::GetProtectionOverview)
+    else {
+        panic!("expected ProtectionOverview");
+    };
+    let drift_alert = prot
+        .behavioral_alerts
+        .iter()
+        .find(|a| a.target_path.as_deref() == Some(target_str.as_str()))
+        .expect("expected integrity drift alert");
+    assert!(
+        drift_alert.process_id.is_none(),
+        "missing process attribution must stay None instead of fabricating PID"
+    );
+
+    let ServiceReply::AdvancedSecurityOverview(adv) =
+        send(ServiceOperation::GetAdvancedSecurityOverview)
+    else {
+        panic!("expected AdvancedSecurityOverview");
+    };
+    assert!(
+        adv.correlated_threats
+            .iter()
+            .any(|t| t.engines.iter().any(|e| e == "integrityBaseline"))
+    );
+
+    // 3. Explicit user rebaseline returns entry to Healthy and logs integrity timeline events
+    let ServiceReply::IntegrityBaselines(rebaselined) =
+        send(ServiceOperation::ApproveIntegrityBaseline {
+            path: target_str.clone(),
+        })
+    else {
+        panic!("expected rebaselined list");
+    };
+    assert_eq!(rebaselined[0].status, IntegrityBaselineStatus::Healthy);
+
+    // 4. Delete target -> Missing state recorded
+    fs::remove_file(&target).expect("remove baseline target");
+    let ServiceReply::IntegrityBaselines(missing) = send(ServiceOperation::CheckIntegrityBaselines)
+    else {
+        panic!("expected missing status");
+    };
+    assert_eq!(missing[0].status, IntegrityBaselineStatus::Missing);
+
+    // 5. Activity timeline & monitoring reconciliation + metadata-only network visibility
+    let ServiceReply::MaybeScanProgress(Some(reconcile_job)) =
+        send(ServiceOperation::TriggerMonitoringReconcile)
+    else {
+        panic!("expected monitoring reconcile scan progress reply");
+    };
+    let _ = call_pipe_operation(
+        &pipe,
+        Duration::from_secs(3),
+        ServiceOperation::CancelScan {
+            job_id: reconcile_job.job_id,
+        },
+    );
+    let ServiceReply::ActivityPage(integrity_events) = send(ServiceOperation::ListActivityEvents {
+        category: Some("integrity".to_owned()),
+        page: 0,
+    }) else {
+        panic!("expected ActivityPage");
+    };
+    assert!(
+        integrity_events.entries.len() >= 3,
+        "expected approve, drift, rebaseline/missing audit events in timeline"
+    );
+
+    let ServiceReply::NetworkOverview(net) = send(ServiceOperation::GetNetworkOverview) else {
+        panic!("expected NetworkOverview");
+    };
+    assert_eq!(net.profiles.len(), 3);
+    assert_eq!(net.rules, []);
+
     host.shutdown();
 }

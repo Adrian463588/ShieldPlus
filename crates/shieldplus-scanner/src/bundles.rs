@@ -2,6 +2,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier};
@@ -34,6 +35,8 @@ pub struct BundleManifest {
     pub generation: u64,
     pub version: String,
     pub built_at_unix_seconds: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_unix_seconds: Option<i64>,
     pub files: Vec<BundleFileDigest>,
     pub signature_hex: String,
 }
@@ -82,6 +85,8 @@ pub enum BundleError {
     InvalidSignature(String),
     #[error("bundle generation {found} violates minimum allowed generation {minimum}")]
     DowngradeRejected { found: u64, minimum: u64 },
+    #[error("bundle expired at unix timestamp {expired_at} (current {now})")]
+    Expired { expired_at: i64, now: i64 },
     #[error("bundle channel mismatch: expected {expected:?}, found {found:?}")]
     ChannelMismatch {
         expected: UpdateChannel,
@@ -159,6 +164,9 @@ pub fn canonical_bundle_payload(manifest: &BundleManifest) -> String {
     ];
     for file in sorted {
         lines.push(format!("{}:{}:{}", file.path, file.sha256, file.size_bytes));
+    }
+    if let Some(expires_at) = manifest.expires_at_unix_seconds {
+        lines.push(format!("EXPIRES:{expires_at}"));
     }
     lines.join("\n")
 }
@@ -255,6 +263,14 @@ impl BundleVerifier {
         }
 
         self.verify_manifest_signature(&manifest)?;
+        if let Some(expired_at) = manifest.expires_at_unix_seconds {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+            if now > expired_at {
+                return Err(BundleError::Expired { expired_at, now });
+            }
+        }
         verify_manifest_files(dir, &manifest.files)?;
         Ok(manifest)
     }

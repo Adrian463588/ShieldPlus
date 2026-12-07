@@ -170,3 +170,21 @@ See [Sprint 08–12 Traceability](sprints/TRACEABILITY_SPRINT_08_12.md) for deta
 | E18-F03 | S16 | `10s` cold pipe startup window, Ollama `keep_alive: "10m"`, `150s` chat read timeout & non-blocking model prewarm | TC-E18-F03 | VERIFIED |
 | E18-F04 | S16 | `v0.1.0-alpha.6` NSIS installer + portable ZIP release packaging, live Windows 11 verification & Revision 18 evidence | TC-E18-F04 | VERIFIED |
 | E19-F01 | S17 | Simplified Ponytail CI workflow (`ci.yml`), best-practice download-first `README.md` with full 9-screen dark gallery (`docs/screenshots/`) & `v0.1.0-alpha.7` release | TC-E19-F01 | VERIFIED |
+
+The repository-enrichment harness reuses the earlier E15 numbering. Its continuation scope uses `S13R` IDs in [Revision 20](../revisions/Revision_20/ACCEPTANCE.md).
+
+## Sprint 13 Repository Enrichment Crosswalk (`S13R-F01`–`S13R-F11`)
+
+| Feature ID | Sprint | Acceptance Summary | Evidence | Status |
+|---|---|---|---|---|
+| S13R-F01 | S13R | Map 9 upstream references with pinned SHA, SPDX license & adoption disposition | [Revision 20](../revisions/Revision_20/ACCEPTANCE.md) | VERIFIED |
+| S13R-F02 | S13R | Sidecar Restart Manager guard (exit 3), alpha.7 -> alpha.8 upgrade, rollback & data preservation | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) (`Release` `47609827173`) | VERIFIED |
+| S13R-F03 | S13R | Scan engine provenance & delayed out-of-order threat correlation | [Revision 20](../revisions/Revision_20/ACCEPTANCE.md) | VERIFIED |
+| S13R-F04 | S13R | Signed feed expiration (`expiresAtUnixSeconds`), untrusted key, corrupt JSON/YARA & rollback | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) (`scanner_pipeline_tests`) | VERIFIED |
+| S13R-F05 | S13R | Incident timeline correlation, missing PID attribution stays `None`, Activity `canary`/`integrity` filters | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) (`service_integration`) | VERIFIED |
+| S13R-F06 | S13R | Static PE parser (signed, unsigned packed `UPX0`, corrupt bounds) & host baseline rebaseline matrix | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) (`windows_adapters`) | VERIFIED |
+| S13R-F07 | S13R | Unique alert-only canary markers latching once per activation & preserving user files | [Revision 20](../revisions/Revision_20/ACCEPTANCE.md) | VERIFIED |
+| S13R-F08 | S13R | Quarantine payload/header tamper rejection, crash-journal recovery & metadata-only network view | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) | VERIFIED |
+| S13R-F09 | S13R | Browser checks passed across 64 views. Native Windows DPI and screen-reader QA remain open. | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) | NOT RUN |
+| S13R-F10 | S13R | Hosted Windows NSIS lifecycle & SBOM pass; EV Authenticode signing required before `v0.1.0-alpha.8` tag | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) | BLOCKED |
+| S13R-F11 | S13R | Grounded Ollama evidence summaries citing record/job IDs, no authority expansion | [Revision 21](../revisions/Revision_21/ACCEPTANCE.md) (`ai_tests`) | VERIFIED |

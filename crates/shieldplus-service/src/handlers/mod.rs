@@ -26,6 +26,21 @@ pub fn dispatch_operation(
 ) -> Result<ServiceReply, ApiError> {
     authorize_operation(&op, caller, &ctx.config.service_user_sid, ctx.config.mode)?;
 
+    let changes_monitoring = match &op {
+        ServiceOperation::SetMonitoringEnabled { .. }
+        | ServiceOperation::ConfigureCanaryDir { .. } => true,
+        ServiceOperation::UpdateSettings { patch, .. } => patch.monitoring_enabled.is_some(),
+        _ => false,
+    };
+    let _policy_update = if changes_monitoring {
+        Some(ctx.monitoring_policy_gate.lock().map_err(|_| ApiError {
+            code: ApiErrorCode::Internal,
+            message: "Monitoring settings are unavailable.".to_owned(),
+        })?)
+    } else {
+        None
+    };
+
     match op {
         ServiceOperation::GetRuntimeStatus
         | ServiceOperation::GetLastScan

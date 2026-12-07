@@ -537,3 +537,173 @@ fn warm_ollama_model_rejects_non_loopback_and_succeeds_for_loopback() {
         .expect("warmup succeeds on loopback");
     let _ = server.join();
 }
+
+#[test]
+fn latest_scan_requests_take_priority_over_generic_incident_keywords() {
+    for prompt in [
+        "Show threats from the last scan",
+        "Tampilkan ancaman dari hasil pindai terakhir",
+        "Show threats from the last quick scan",
+        "Show the last full scan report",
+        "Tampilkan ancaman dari hasil pindai cepat terakhir",
+    ] {
+        let proposal = classify_deterministic_intent(prompt, None).expect("known scan report");
+        assert_eq!(proposal.kind, AssistantActionKind::GetLastScan);
+        assert!(!proposal.requires_confirmation);
+    }
+    let cancel = classify_deterministic_intent("Cancel the last quick scan", None)
+        .expect("explicit cancellation");
+    assert_eq!(cancel.kind, AssistantActionKind::CancelActiveScan);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn s13r_f11_grounded_evidence_explanation_and_no_authority_expansion() {
+    use shieldplus_contracts::{
+        ai::AssistantIntentProposal,
+        ipc::ServiceReply,
+        scan::{
+            EngineOutcome, ScanEngine, ScanFinding, ScanJobStatus, ScanMode, ScanReport,
+            ScanVerdict,
+        },
+        security_intel::{
+            AdvancedSecurityOverview, CanaryState, CanaryStatus, CorrelatedThreatRecord,
+            IntegrityBaselineEntry, IntegrityBaselineStatus, SignatureTrustStatus,
+        },
+        utilities::CleanupOptions,
+    };
+
+    let en = classify_deterministic_intent(
+        "Explain the latest canary alert and correlated threat evidence",
+        Some(AssistantLanguage::En),
+    )
+    .expect("EN incident evidence intent");
+    assert_eq!(en.kind, AssistantActionKind::GetAdvancedSecurityOverview);
+    assert!(!en.requires_confirmation);
+    assert!(!en.blocked_in_cloud_mode);
+
+    let id = classify_deterministic_intent(
+        "Jelaskan bukti insiden dan ancaman terakhir",
+        Some(AssistantLanguage::Id),
+    )
+    .expect("ID incident evidence intent");
+    assert_eq!(id.kind, AssistantActionKind::GetAdvancedSecurityOverview);
+    assert!(!id.requires_confirmation);
+
+    let adv_summary = crate::assistant::format_action_reply_summary(
+        AssistantActionKind::GetAdvancedSecurityOverview,
+        &ServiceReply::AdvancedSecurityOverview(Box::new(AdvancedSecurityOverview {
+            baselines: vec![IntegrityBaselineEntry {
+                id: "base-42".to_owned(),
+                path: r"C:\Fixture\app.dll".to_owned(),
+                sha256: "aa".repeat(32),
+                size_bytes: 128,
+                signature_status: SignatureTrustStatus::Unsigned,
+                publisher: None,
+                status: IntegrityBaselineStatus::ModifiedHash,
+                approved_at_unix_seconds: 100,
+                last_checked_unix_seconds: 200,
+            }],
+            canary: CanaryState {
+                enabled: true,
+                directory: Some(r"C:\Fixture\Canary".to_owned()),
+                canary_files: vec![r"C:\Fixture\Canary\.shieldplus_canary_1.txt".to_owned()],
+                status: CanaryStatus::TriggeredAlert,
+                last_event_unix_seconds: Some(250),
+                last_event_detail: Some(
+                    r"Synthetic canary decoy touched: C:\Fixture\Canary\legacy-marker.txt"
+                        .to_owned(),
+                ),
+            },
+            correlated_threats: vec![CorrelatedThreatRecord {
+                id: "corr-99".to_owned(),
+                dedup_key: "key-99".to_owned(),
+                subject_path: r"C:\Fixture\eicar.txt".to_owned(),
+                sha256: Some("bb".repeat(32)),
+                engines: vec![
+                    "clamAv".to_owned(),
+                    "yaraX".to_owned(),
+                    "canaryDecoy".to_owned(),
+                ],
+                severity: "high".to_owned(),
+                hit_count: 3,
+                first_seen_unix_seconds: 100,
+                last_seen_unix_seconds: 250,
+                summary: "Detected by multi-engine scan".to_owned(),
+            }],
+            deferred: Vec::new(),
+            repo_audits: Vec::new(),
+        })),
+    );
+    assert!(adv_summary.contains("[base-42]"));
+    assert!(!adv_summary.contains(r"C:\Fixture\"));
+    assert!(adv_summary.contains("[corr-99]"));
+    assert!(adv_summary.contains("clamAv+yaraX+canaryDecoy"));
+    assert!(adv_summary.contains("A marker change was recorded"));
+
+    let scan_summary = crate::assistant::format_action_reply_summary(
+        AssistantActionKind::GetLastScan,
+        &ServiceReply::MaybeScanReport(Some(Box::new(ScanReport {
+            job_id: "job-77".to_owned(),
+            mode: ScanMode::Quick,
+            status: ScanJobStatus::Completed,
+            verdict: ScanVerdict::Detected,
+            clamav: EngineOutcome::Detected,
+            yara_x: EngineOutcome::Clean,
+            engine_version: Some("1.5.3".to_owned()),
+            signature_version: Some(28_096),
+            signature_built_at_unix_seconds: Some(1_764_000_000),
+            yara_generation: Some("yaraRules-1".to_owned()),
+            targets: vec![r"C:\Fixture".to_owned()],
+            scanned_files: 10,
+            files_analyzed: 10,
+            skipped_files: 0,
+            detected_files: 1,
+            quarantined_files: 1,
+            failed_quarantines: 0,
+            error_files: 0,
+            cached_files: 0,
+            started_at_unix_seconds: 100,
+            ended_at_unix_seconds: 105,
+            findings: vec![ScanFinding {
+                engine: ScanEngine::ClamAv,
+                path: r"C:\Fixture\eicar.txt".to_owned(),
+                signature: "Win.Test.EICAR_HDB-1".to_owned(),
+                sha256: None,
+            }],
+            issues: Vec::new(),
+        }))),
+    );
+    assert!(scan_summary.contains("[job job-77]"));
+    assert!(scan_summary.contains("ClamAV: Detected"));
+    assert!(scan_summary.contains("YARA-X: Clean"));
+    assert!(scan_summary.contains("DB v28096 / yaraRules-1"));
+    assert!(scan_summary.contains("Win.Test.EICAR_HDB-1"));
+
+    let absent_summary = crate::assistant::format_action_reply_summary(
+        AssistantActionKind::GetLastScan,
+        &ServiceReply::MaybeScanReport(None),
+    );
+    assert!(absent_summary.contains("Unknown"));
+
+    for kind in [
+        AssistantActionKind::StartQuickScan,
+        AssistantActionKind::ExecuteCleanup,
+        AssistantActionKind::EmptyRecycleBin,
+    ] {
+        let proposal = AssistantIntentProposal {
+            kind,
+            requires_confirmation: kind.requires_user_confirmation(),
+            blocked_in_cloud_mode: kind.blocked_in_cloud_mode(),
+            target_paths: Vec::new(),
+            startup_item_id: None,
+            startup_enabled: None,
+            cleanup_options: CleanupOptions::default(),
+            cleanup_preview_id: None,
+            cleanup_candidate_ids: Vec::new(),
+            summary: "Mutating action".to_owned(),
+        };
+        assert!(enforce_execution_policy(&proposal, false, false).is_err());
+        assert!(enforce_execution_policy(&proposal, true, true).is_err());
+    }
+}
