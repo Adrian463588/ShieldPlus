@@ -1188,3 +1188,51 @@ fn s13r_f05_f06_f08_incident_timeline_rebaseline_missing_attribution_and_network
 
     host.shutdown();
 }
+
+#[test]
+fn service_profile_lock_blocks_concurrent_service_on_shared_data_dir_and_releases_on_shutdown() {
+    let shared_data = TempDir::new().expect("shared profile data dir");
+    let cfg_a = test_config(&shared_data);
+    let pipe_a = cfg_a.pipe_name.clone();
+    let mut cfg_b = test_config(&shared_data);
+    cfg_b.pipe_name = format!(r"\\.\pipe\ShieldPlusTest-{}", Uuid::new_v4());
+    let pipe_b = cfg_b.pipe_name.clone();
+
+    let mut host_a = ServiceHost::start(cfg_a).expect("first service acquires profile lock");
+
+    let conflict = match ServiceHost::start(cfg_b.clone()) {
+        Ok(mut unexpected) => {
+            unexpected.shutdown();
+            panic!("second service sharing data_dir must fail profile lock")
+        }
+        Err(err) => err,
+    };
+    assert!(
+        conflict.contains("already owns"),
+        "expected profile lock message, got: {conflict}"
+    );
+
+    assert!(matches!(
+        call_pipe_operation(
+            &pipe_a,
+            Duration::from_secs(3),
+            ServiceOperation::GetRuntimeStatus
+        ),
+        Ok(ServiceReply::RuntimeStatus(_))
+    ));
+
+    host_a.shutdown();
+    drop(host_a);
+
+    let mut host_b =
+        ServiceHost::start(cfg_b).expect("second service acquires lock after shutdown");
+    assert!(matches!(
+        call_pipe_operation(
+            &pipe_b,
+            Duration::from_secs(3),
+            ServiceOperation::GetRuntimeStatus
+        ),
+        Ok(ServiceReply::RuntimeStatus(_))
+    ));
+    host_b.shutdown();
+}
