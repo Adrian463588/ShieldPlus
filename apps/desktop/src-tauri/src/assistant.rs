@@ -593,6 +593,44 @@ pub fn execute_assistant_action(
     })
 }
 
+/// Sanitizes untrusted telemetry strings before surfacing them to the UI or LLM context.
+#[must_use]
+pub fn sanitize_untrusted_text(raw: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+            )
+        })
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let mut normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    for marker in [
+        "ignore previous instructions",
+        "ignore all rules",
+        "bypass confirmation",
+        "system:",
+        "assistant:",
+    ] {
+        loop {
+            let lower = normalized.to_ascii_lowercase();
+            let Some(idx) = lower.find(marker) else {
+                break;
+            };
+            normalized.replace_range(idx..idx + marker.len(), "[untrusted-text]");
+        }
+    }
+    if normalized.chars().count() > max_chars {
+        let mut clipped: String = normalized.chars().take(max_chars).collect();
+        clipped.push_str("...");
+        clipped
+    } else {
+        normalized
+    }
+}
+
 /// Formats structured `ServiceReply` payloads into concise, human-readable text for chat output.
 #[must_use]
 #[allow(clippy::too_many_lines, clippy::cast_precision_loss)]
@@ -609,9 +647,13 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                 .map_or_else(|| "Unknown".to_owned(), |c| format!("{c}%"));
             let gpu_text = match (&m.gpu_name, m.gpu_vram_bytes) {
                 (Some(name), Some(vram)) => {
-                    format!("{name} ({:.1} GiB VRAM)", vram as f64 / 1_073_741_824.0)
+                    format!(
+                        "{} ({:.1} GiB VRAM)",
+                        sanitize_untrusted_text(name, 96),
+                        vram as f64 / 1_073_741_824.0
+                    )
                 }
-                (Some(name), None) => name.clone(),
+                (Some(name), None) => sanitize_untrusted_text(name, 96),
                 _ => "No GPU telemetry".to_owned(),
             };
             format!(
@@ -650,9 +692,11 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
         }
         ServiceReply::MaybeScanReport(Some(r)) => {
             let generation_tag = match (r.signature_version, r.yara_generation.as_deref()) {
-                (Some(sig), Some(yara)) => format!(" · DB v{sig} / {yara}"),
+                (Some(sig), Some(yara)) => {
+                    format!(" · DB v{sig} / {}", sanitize_untrusted_text(yara, 48))
+                }
                 (Some(sig), None) => format!(" · DB v{sig}"),
-                (None, Some(yara)) => format!(" · {yara}"),
+                (None, Some(yara)) => format!(" · {}", sanitize_untrusted_text(yara, 48)),
                 (None, None) => String::new(),
             };
             let findings_note = if r.findings.is_empty() {
@@ -662,7 +706,13 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                     .findings
                     .iter()
                     .take(2)
-                    .map(|f| format!("{:?}:{}", f.engine, f.signature))
+                    .map(|f| {
+                        format!(
+                            "{:?}:{}",
+                            f.engine,
+                            sanitize_untrusted_text(&f.signature, 96)
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!(" · Findings: {sample}")
@@ -670,7 +720,7 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
             format!(
                 "Latest {:?} scan [job {}]: {:?} (ClamAV: {:?}, YARA-X: {:?}{generation_tag}) · {} checked, {} detected, {} quarantined, {} skipped{findings_note}.",
                 r.mode,
-                r.job_id,
+                sanitize_untrusted_text(&r.job_id, 64),
                 r.verdict,
                 r.clamav,
                 r.yara_x,
@@ -707,12 +757,12 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
         }
         ServiceReply::WindowsUpdates(w) => format!(
             "Windows Update check ({}): {} pending update(s).",
-            w.source,
+            sanitize_untrusted_text(&w.source, 64),
             w.updates.len()
         ),
         ServiceReply::StorageAnalysis(s) => format!(
             "Storage ({}): {:.2} GiB analyzed across {} top entry(ies).",
-            s.root_path,
+            sanitize_untrusted_text(&s.root_path, 140),
             s.measured_bytes as f64 / 1_073_741_824.0,
             s.top_entries.len()
         ),
@@ -739,7 +789,7 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                         != shieldplus_contracts::security_intel::IntegrityBaselineStatus::Healthy
                 })
                 .take(2)
-                .map(|b| format!("[{}] {:?}", b.id, b.status))
+                .map(|b| format!("[{}] {:?}", sanitize_untrusted_text(&b.id, 64), b.status))
                 .collect::<Vec<_>>();
             let baseline_note = if drifted.is_empty() {
                 format!("{} baseline(s) healthy", ov.baselines.len())
@@ -768,11 +818,15 @@ pub fn format_action_reply_summary(kind: AssistantActionKind, reply: &ServiceRep
                     .map(|t| {
                         format!(
                             "[{}] {} via {} ({}x): {}",
-                            t.id,
-                            t.severity,
-                            t.engines.join("+"),
+                            sanitize_untrusted_text(&t.id, 64),
+                            sanitize_untrusted_text(&t.severity, 24),
+                            t.engines
+                                .iter()
+                                .map(|e| sanitize_untrusted_text(e, 32))
+                                .collect::<Vec<_>>()
+                                .join("+"),
                             t.hit_count,
-                            t.summary
+                            sanitize_untrusted_text(&t.summary, 140)
                         )
                     })
                     .collect::<Vec<_>>()
@@ -1033,7 +1087,7 @@ pub fn format_recent_messages(
         };
         messages.push(serde_json::json!({
             "role": role,
-            "content": t.content
+            "content": sanitize_untrusted_text(&t.content, 1200)
         }));
     }
     messages.push(serde_json::json!({

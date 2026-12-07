@@ -1,8 +1,9 @@
 use std::{
     borrow::Cow,
     collections::HashMap,
-    fs,
-    path::PathBuf,
+    fs::{self, File, OpenOptions},
+    io::Write,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -98,6 +99,32 @@ pub struct ServiceContext {
     pub cleanup_gate: Mutex<()>,
     pub recent_errors: Mutex<Vec<String>>,
     watcher_control: Mutex<Option<WatcherGroup>>,
+    _profile_lock: File,
+}
+
+fn acquire_profile_lock(data_dir: &Path) -> Result<File, String> {
+    let lock_path = data_dir.join("service.lock");
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        opts.share_mode(0);
+    }
+    let mut lock = opts.open(&lock_path).map_err(|err| {
+        format!(
+            "Another ShieldPlus service process already owns data directory {}. Stop the existing ShieldPlus process before starting another instance against this profile ({err}).",
+            data_dir.display()
+        )
+    })?;
+    let _ = lock.set_len(0);
+    let _ = writeln!(
+        lock,
+        "pid={}\nversion={}",
+        std::process::id(),
+        env!("CARGO_PKG_VERSION")
+    );
+    Ok(lock)
 }
 
 struct WatcherGroup {
@@ -113,6 +140,7 @@ impl ServiceContext {
     pub fn open(config: ServiceConfig) -> Result<Self, String> {
         fs::create_dir_all(&config.data_dir)
             .map_err(|e| format!("Failed creating service data directory: {e}"))?;
+        let profile_lock = acquire_profile_lock(&config.data_dir)?;
         let db_path = config.data_dir.join("shieldplus.db");
         let storage =
             Storage::open(&db_path).map_err(|e| format!("Failed opening SQLite storage: {e}"))?;
@@ -139,6 +167,7 @@ impl ServiceContext {
             cleanup_gate: Mutex::new(()),
             recent_errors: Mutex::new(Vec::new()),
             watcher_control: Mutex::new(None),
+            _profile_lock: profile_lock,
         })
     }
 

@@ -1,13 +1,23 @@
-# Security policy
+# Security Policy
 
-ShieldPlus is experimental and is not currently a production antivirus or a replacement for Microsoft Defender.
+ShieldPlus is an active pre-release alpha (`0.1.0-alpha.8` candidate on `main`, `v0.1.0-alpha.7` latest published prerelease). Keep Microsoft Defender, Windows Firewall, UAC, and Secure Boot enabled alongside ShieldPlus.
 
-## Reporting a vulnerability
+## Reporting a Vulnerability
 
-Please use the **Report a vulnerability** control in the repository's GitHub **Security → Advisories** area to send a private report. Do not open a public issue for an exploitable vulnerability or publish a proof of concept before coordinating a fix.
+Please use the **Report a vulnerability** button in GitHub **Security → Advisories** to send a private report. Do not open a public issue or share exploit proofs of concept before coordinating a fix.
 
-Include the affected revision or commit, Windows version, impact, reproduction steps, and any mitigations. Do not attach live malware, credentials, private logs, or unrelated personal data.
+Include:
+- Affected commit SHA or release tag and Windows 10/11 build
+- Security impact and reproduction steps using benign fixtures
+- Suggested mitigations if known
 
-## Supported release
+Never attach live malware, credentials, private logs, or unrelated personal data.
 
-The current source preview is `v0.1.0-alpha.1`. It has no signed installer or background Windows service, and no production endpoint protection should be inferred from the UI or development scan path. Security reports are welcome; this status does not imply a support or response-time guarantee.
+## Release & Signing Status
+
+| Channel | Version | Signing & Support Notes |
+|---|---|---|
+| Published GitHub Prerelease | `v0.1.0-alpha.7` | NSIS installer and portable ZIP are currently unsigned (`NotSigned`). Verify downloads against `SHA256SUMS.txt`. |
+| `main` Branch Candidate | `0.1.0-alpha.8` | Includes service profile locking (`service.lock`), indirect prompt-injection sanitization, signed-bundle expiry verification, and Restart Manager NSIS setup checks. Tagged publication remains blocked pending EV Authenticode code signing (`E14-F05` / `S13R-F10`). |
+
+User-mode folder monitoring (`ReadDirectoryChangesW`) inspects files post-write and cannot substitute for a kernel minifilter driver (`E06-F03` deferred). Security reports are welcome across both the service and desktop shell; no formal SLA is implied during alpha development.

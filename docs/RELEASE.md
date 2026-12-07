@@ -20,6 +20,14 @@ This builds `shieldplus-service.exe`, `shieldplus-desktop.exe`, the NSIS per-use
 
 Run the [release workflow](../.github/workflows/release.yml) on a candidate branch to build and exercise the NSIS lifecycle on a disposable Windows runner. It tests upgrade against the pinned alpha.7 release and checks retention of the existing database and Ollama model fixture. The workflow generates checksums, the resource manifest, SPDX SBOM and third-party notices. Tag-triggered publication requires the tag to match the built version and valid Authenticode signatures on the installer, desktop executable and service executable. Configure the approved signing identity before tagging. [Authenticode verification](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature).
 
+### Authenticode signing prerequisites (currently `BLOCKED` on `E14-F05` / `S13R-F10`)
+
+The repository currently has **no** GitHub Actions signing secrets configured (`0` secrets) and **no** local code-signing certificates installed in `Cert:\CurrentUser\My` or `Cert:\LocalMachine\My`. Before tagging `v0.1.0-alpha.8` or any public signed release:
+
+1. Provision an approved Windows code-signing / EV Authenticode certificate and RFC-3161 timestamp server URL outside source control (HSM token, Azure Trusted Signing, or protected CI signing step).
+2. Wire a signing step into `.github/workflows/release.yml` **before** the existing `Get-AuthenticodeSignature` check so `shieldplus-service.exe`, `shieldplus-desktop.exe`, and `ShieldPlus_<version>_x64-setup.exe` (and portable binaries before zipping) carry valid, timestamped signatures.
+3. Never disable or bypass the `Get-AuthenticodeSignature` verification gate in `.github/workflows/release.yml` just to push a tag.
+
 ## Sprint 0 development installer
 
 From the repository root on Windows x64, run `npm --prefix apps/desktop ci` and `npm --prefix apps/desktop run tauri:foundation`. The NSIS installer is generated under `target/release/bundle/nsis/`. The foundation profile uses a separate application identifier and installs for the current user as **ShieldPlus Foundation**. It requires WebView2 to be installed before setup. Setup does not fetch WebView2, register a Windows service, or install a scanner. The installer is unsigned and for development testing.
